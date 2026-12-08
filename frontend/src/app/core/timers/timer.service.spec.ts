@@ -154,7 +154,7 @@ describe('TimerService', () => {
       const { service, alerts, announce } = boot();
       service.start(spec());
       expect(alerts.requestPermissionOnce).toHaveBeenCalledTimes(1);
-      expect(announce).toHaveBeenCalledWith('Timer started: 10 minutes', 'polite');
+      expect(announce).toHaveBeenCalledWith('10 minute timer started', 'polite');
     });
 
     it('arms the audio unlock when the service is created', () => {
@@ -263,7 +263,7 @@ describe('TimerService', () => {
       service.start(spec({ durationSeconds: 5 }));
       announce.mockClear();
       clock.advance(5000);
-      expect(announce).toHaveBeenCalledWith('Timer finished: Pancakes, Simmer 10 minutes', 'polite');
+      expect(announce).toHaveBeenCalledWith('Pancakes: Simmer 10 minutes — done', 'polite');
     });
 
     it('catches up when the page becomes visible again (NFR3.5)', () => {
@@ -288,6 +288,19 @@ describe('TimerService', () => {
   });
 
   describe('pause, resume, cancel, dismiss (T2, T3, T4, T6)', () => {
+    it('pausing a timer that is already past its end finishes and alerts it instead of pausing at 0', () => {
+      const { service, clock, alerts, announce } = boot();
+      service.start(spec({ durationSeconds: 10 }));
+      clock.jump(10_100); // past endsAt, no tick yet
+      announce.mockClear();
+      service.pause(keyOf(spec()));
+      expect(service.get(keyOf(spec()))).toMatchObject({ status: 'finished', finishedAt: T0 + 10_000 });
+      expect(alerts.announceFinish).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect((announce.mock.calls[0] as [string])[0]).toContain('Pancakes: Simmer 10 minutes — ');
+      expect(announce).not.toHaveBeenCalledWith(expect.stringContaining('paused'), expect.anything());
+    });
+
     it('T2 pause stores the frozen time and pausedAt, and the timer no longer finishes', () => {
       const { service, clock, announce } = boot();
       service.start(spec());
@@ -295,18 +308,19 @@ describe('TimerService', () => {
       announce.mockClear();
       service.pause(keyOf(spec()));
       expect(service.get(keyOf(spec()))).toMatchObject({ status: 'paused', remainingMs: 180_000, pausedAt: T0 + 420_000 });
-      expect(announce).toHaveBeenCalledWith('Timer paused', 'polite');
+      expect(announce).toHaveBeenCalledWith('Timer paused at 3 minutes', 'polite');
       clock.advance(3_600_000);
       expect(service.get(keyOf(spec()))?.status).toBe('paused');
     });
 
     it('T3 resume sets endsAt from the frozen time', () => {
-      const { service, clock } = boot();
+      const { service, clock, announce } = boot();
       service.start(spec());
       clock.advance(420_000);
       service.pause(keyOf(spec()));
       clock.advance(60_000);
       service.resume(keyOf(spec()));
+      expect(announce).toHaveBeenCalledWith('Timer resumed, 3 minutes left', 'polite');
       const t = service.get(keyOf(spec()));
       expect(t).toMatchObject({ status: 'running', endsAt: T0 + 480_000 + 180_000 });
       expect(t?.remainingMs).toBeUndefined();
@@ -410,6 +424,15 @@ describe('TimerService', () => {
       service.cancel(makeTimerKey('soon', [2, 1], 0));
       service.cancel(makeTimerKey('late', [2, 1], 0));
       expect(service.trayVisible()).toBe(false);
+    });
+
+    it('W4: a paused timer is never soonest ahead of a running one', () => {
+      const { service, clock } = boot();
+      service.start(spec({ recipeId: 'paused', durationSeconds: 100 }));
+      service.start(spec({ recipeId: 'running', durationSeconds: 900 }));
+      clock.advance(20_000);
+      service.pause(makeTimerKey('paused', [2, 1], 0));
+      expect(service.active().map((t) => t.recipeId)).toEqual(['running', 'paused']);
     });
 
     it('sorts finished timers by when they finished, oldest first', () => {

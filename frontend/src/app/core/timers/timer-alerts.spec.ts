@@ -194,6 +194,32 @@ describe('TimerAlerts', () => {
       expect(audio!.factory).toHaveBeenCalledTimes(1);
     });
 
+    it.each(['click', 'touchend'])('unlocks on %s, which count as user activation on touch phones', (type) => {
+      const { alerts, audio } = setup();
+      alerts.armAudioUnlock();
+      gesture(type);
+      expect(audio!.factory).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps listening and retries resume() while the context is still suspended', async () => {
+      const audio = fakeAudio();
+      (audio.ctx as { state: string }).state = 'suspended';
+      const { alerts } = setup({ audio });
+      alerts.armAudioUnlock();
+      gesture('pointerdown');
+      await flush();
+      gesture('click');
+      await flush();
+      expect(audio.factory).toHaveBeenCalledTimes(1);
+      expect(audio.resume).toHaveBeenCalledTimes(2);
+      (audio.ctx as { state: string }).state = 'running';
+      gesture('click');
+      await flush();
+      expect(audio.resume).toHaveBeenCalledTimes(2);
+      gesture('click');
+      expect(audio.resume).toHaveBeenCalledTimes(2);
+    });
+
     it('arming twice adds only one listener set', () => {
       const { alerts, audio } = setup();
       alerts.armAudioUnlock();
@@ -386,6 +412,16 @@ describe('TimerAlerts', () => {
           },
         },
       });
+    });
+
+    it('reads like the banner row for a timer found late', async () => {
+      const registration = { showNotification: jest.fn(() => Promise.resolve()) };
+      const { alerts } = setup({ hidden: true, registration });
+      alerts.announceFinish([finished({ finishedAt: NOW - 7 * 60_000 })], { now: NOW });
+      await flush();
+      const call = registration.showNotification.mock.calls[0] as unknown as [string, { body: string }];
+      expect(call[0]).toBe('Pancakes');
+      expect(call[1].body).toBe('Simmer 10 minutes — finished 7 minutes ago');
     });
 
     it('builds the link from the router, so a tampered id is encoded and cannot break out of the path', async () => {

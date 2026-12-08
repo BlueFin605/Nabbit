@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { deepLink } from './format';
+import { deepLink, finishedRowText } from './format';
 import { SOUND_WINDOW_MS, TIMER_NOW, type Timer, type TimerAlertsPort } from './timer.model';
 
 /** The few Web Audio members the chime uses, so a spec can pass a fake (including one that throws). */
@@ -101,7 +101,7 @@ export const PAGE_HIDDEN = new InjectionToken<() => boolean>('PAGE_HIDDEN', {
 /** The chime repeats this often until 60 s after the newest finish (A2). */
 const CHIME_EVERY_MS = 4000;
 const VIBRATION = [200, 100, 200];
-const GESTURES = ['pointerdown', 'keydown', 'touchstart'] as const;
+const GESTURES = ['pointerdown', 'click', 'touchend', 'keydown'] as const;
 
 /**
  * Sound, vibration and system notifications for finished timers (A2 to A4). The only code that touches those browser
@@ -130,7 +130,7 @@ export class TimerAlerts implements TimerAlertsPort {
 
   /** A2: browsers block sound until the person has touched the page, so listen once for any gesture. */
   armAudioUnlock(): void {
-    if (this.armed || this.audio) return;
+    if (this.armed || this.audio?.state === 'running') return;
     this.armed = true;
     for (const type of GESTURES) this.doc.addEventListener(type, this.onGesture, { capture: true, passive: true });
   }
@@ -158,7 +158,7 @@ export class TimerAlerts implements TimerAlertsPort {
       if (this.audio) this.chimeNow(now);
     }
     if (this.hidden() && this.notification?.permission() === 'granted') {
-      for (const t of timers) void this.notify(t);
+      for (const t of timers) void this.notify(t, now);
     }
   }
 
@@ -181,22 +181,48 @@ export class TimerAlerts implements TimerAlertsPort {
     this.nextChimeAt = 0;
   }
 
-  /** The first gesture: create and resume the audio context, then play a chime that was owed to an earlier finish. */
+  /**
+   * A gesture: create the audio context the first time, and resume it whenever it is not running. The listeners stay
+   * until the context really is running, because on iOS Safari and Android Chrome a first touch may not count as user
+   * activation, but a click or touchend does. A chime owed to an earlier finish plays when the context is first made.
+   */
   private unlockAudio(): void {
-    for (const type of GESTURES) this.doc.removeEventListener(type, this.onGesture, { capture: true });
-    this.armed = false;
+    let created = false;
     try {
-      const ctx = this.audioFactory?.() ?? null;
-      if (!ctx) return;
-      this.audio = ctx;
-      ctx.resume().catch(() => this.warn('audio could not start'));
+      let ctx = this.audio;
+      if (!ctx) {
+        ctx = this.audioFactory?.() ?? null;
+        if (!ctx) {
+          this.disarm();
+          return;
+        }
+        this.audio = ctx;
+        created = true;
+      }
+      const audio = ctx;
+      if (created || audio.state !== 'running') {
+        audio
+          .resume()
+          .then(() => {
+            if (audio.state === 'running') this.disarm();
+          })
+          .catch(() => this.warn('audio could not start'));
+      }
+      if (audio.state === 'running') this.disarm();
     } catch {
       this.warn('audio could not start');
+      this.disarm();
       return;
     }
+    if (!created) return;
     const now = this.nowFn();
     for (const [key, until] of this.sounding) if (now > until) this.sounding.delete(key);
     if (this.sounding.size > 0) this.chimeNow(now);
+  }
+
+  private disarm(): void {
+    for (const type of GESTURES) this.doc.removeEventListener(type, this.onGesture, { capture: true });
+    this.armed = false;
   }
 
   private chimeNow(now: number): void {
@@ -240,7 +266,7 @@ export class TimerAlerts implements TimerAlertsPort {
    * A4: through the service worker registration when there is one, with the declarative click action the Angular
    * worker reads (it keeps no handler of ours); otherwise a page notification whose click opens the same link.
    */
-  private async notify(timer: Timer): Promise<void> {
+  private async notify(timer: Timer, now: number): Promise<void> {
     let url: string;
     try {
       url = this.urlFor(timer);
@@ -249,7 +275,8 @@ export class TimerAlerts implements TimerAlertsPort {
       return;
     }
     const title = timer.recipeTitle;
-    const body = `${timer.stepText} — done`;
+    // The banner's wording: "— done", or "— finished 7 minutes ago" for a timer found late.
+    const body = finishedRowText(timer, now).slice(`${timer.recipeTitle}: `.length);
     try {
       const registration = await this.swRegistration?.();
       if (registration) {

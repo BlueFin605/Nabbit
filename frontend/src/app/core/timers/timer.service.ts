@@ -1,7 +1,7 @@
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
-import { agoText, spokenDuration } from './format';
+import { finishedRowText, spokenDuration, timerWord } from './format';
 import { TimerAlerts } from './timer-alerts';
 import { TimerStore, settle } from './timer-store';
 import {
@@ -20,8 +20,6 @@ import {
 
 /** The ONE interval (NFR3.6): 250 ms. */
 const TICK_MS = 250;
-/** A finish noticed this long after the timer ended is announced as late (A6). */
-const LATE_AFTER_MS = 2000;
 
 /** What the service alerts through: the real alerts by default, and a token so specs pass fakes. */
 export const TIMER_ALERTS = new InjectionToken<TimerAlertsPort>('TIMER_ALERTS', {
@@ -58,7 +56,11 @@ export class TimerService {
   readonly timers = this.list.asReadonly();
   /** The exact time of the last tick or change. Rows read it through a computed string, so only a changed second repaints. */
   readonly now = signal(this.nowFn());
-  readonly active = computed(() => this.list().filter((t) => t.status !== 'finished'));
+  /** Running and paused timers: running ones by when they end, then paused ones (which end at nothing), so the soonest is always a running one. */
+  readonly active = computed(() => {
+    const live = this.list().filter((t) => t.status !== 'finished');
+    return [...live.filter((t) => t.status === 'running'), ...live.filter((t) => t.status === 'paused')];
+  });
   /** Finished timers, the one that finished first at the top. */
   readonly finished = computed(() =>
     this.list()
@@ -134,7 +136,7 @@ export class TimerService {
     this.commit([...this.list(), timer], now);
     // Inside the tap that started the timer, so the browser accepts the permission prompt (S-13).
     this.safely(() => this.alerts.requestPermissionOnce());
-    this.say(`Timer started: ${spokenDuration(spec.durationSeconds)}`);
+    this.say(`${timerWord(spec.durationSeconds)} timer started`);
     return 'started';
   }
 
@@ -143,9 +145,15 @@ export class TimerService {
     const t = this.get(timerKey);
     if (!t || t.status !== 'running') return;
     const now = this.nowFn();
+    // Already at its end but not yet ticked: it has finished, so settle and alert it instead of pausing at 0.
+    if ((t.endsAt ?? 0) <= now) {
+      this.tick();
+      return;
+    }
     const { endsAt, ...rest } = t;
-    this.replace({ ...rest, status: 'paused', remainingMs: Math.max(0, (endsAt ?? now) - now), pausedAt: now }, now);
-    this.say('Timer paused');
+    const remainingMs = Math.max(0, (endsAt ?? now) - now);
+    this.replace({ ...rest, status: 'paused', remainingMs, pausedAt: now }, now);
+    this.say(`Timer paused at ${spokenDuration(Math.ceil(remainingMs / 1000))}`);
   }
 
   /** T3. */
@@ -156,7 +164,7 @@ export class TimerService {
     const { remainingMs, pausedAt, ...rest } = t;
     void pausedAt;
     this.replace({ ...rest, status: 'running', endsAt: now + (remainingMs ?? 0) }, now);
-    this.say('Timer resumed');
+    this.say(`Timer resumed, ${spokenDuration(Math.ceil((remainingMs ?? 0) / 1000))} left`);
   }
 
   /** T4. */
@@ -203,9 +211,7 @@ export class TimerService {
     const group = fresh.map((t) => ({ ...t, alertedAt: now }));
     this.safely(() => this.alerts.announceFinish(group, { now }));
     for (const t of group) {
-      const late = now - (t.finishedAt ?? now) > LATE_AFTER_MS;
-      const ago = late ? ` ${agoText(now - (t.finishedAt ?? now))}` : '';
-      this.say(`Timer finished${ago}: ${t.recipeTitle}, ${t.stepText}`);
+      this.say(finishedRowText(t, now));
     }
   }
 
