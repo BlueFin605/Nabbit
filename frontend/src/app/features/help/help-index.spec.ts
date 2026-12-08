@@ -24,4 +24,12 @@ describe('scripts/help-index.mjs', () => {
     ]);
     expect(existsSync(join(assets, 'help', '02-scaling.md'))).toBe(true);
   });
+  it('lists the step timers guide, after troubleshooting, when run on the real docs/help', () => {
+    const assets = join(dir, 'assets');
+    execFileSync(process.execPath, [script, resolve(__dirname, '../../../../../docs/help'), assets], { stdio: 'pipe' });
+    const index = JSON.parse(readFileSync(join(assets, 'help-index.json'), 'utf8')) as { slug: string; title: string; file: string }[];
+    expect(index.map((t) => t.slug).slice(-2)).toEqual(['troubleshooting', 'step-timers']);
+    expect(index[index.length - 1]).toEqual({ slug: 'step-timers', title: 'Step timers', file: '07-step-timers.md' });
+  });
+
 });

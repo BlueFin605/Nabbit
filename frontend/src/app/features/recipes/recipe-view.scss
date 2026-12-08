@@ -64,6 +64,8 @@
 
 .steps li {
   margin-bottom: 12px;
+  /* The deep link scrolls a step into view: land it below the top bar, the finished-timers banner and the 48px sticky tab bar. */
+  scroll-margin-top: calc(var(--top-bar-h) + var(--timer-banner-h, 0px) + 48px + 8px);
 }
 
 /* display:block (not list-item) so a group does not consume a number in the parent ol. */
@@ -80,4 +82,30 @@
 
 .steps ol {
   padding-left: 1.5em;
+}
+
+.empty {
+  opacity: 0.7;
+}
+
+/* Same as the CDK's visually-hidden helper: the h2 names a tab panel for the heading outline and screen readers. */
+.cdk-visually-hidden {
+  border: 0;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  width: 1px;
+  white-space: nowrap;
+  outline: 0;
+}
+
+/* Keep lines readable on wide screens (M8). */
+@media (min-width: 900px) {
+  :host {
+    max-width: 720px;
+    margin-inline: auto;
+  }
 }

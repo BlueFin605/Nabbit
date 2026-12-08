@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, Injector, afterNextRender, computed, inject, input, signal, viewChild, type ElementRef, type OnInit } from '@angular/core';
+import { Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, viewChild, type OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { countSteps, flattenSteps, isStepGroup, type StepNode } from '@nabbit/recipe-core';
@@ -200,7 +200,7 @@ export function mergeDrafts(base: RecipeDraft, extra: RecipeDraft): RecipeDraft 
     .error { color: var(--mat-sys-error, #b3261e); margin: 8px 0; }
     .not-recipe { padding: 12px 16px; border-radius: 12px; margin: 8px 0; background: var(--mat-sys-tertiary-container, #fde7b0); }
     .not-recipe .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .top { position: sticky; top: var(--top-bar-h); z-index: 2; background: var(--mat-sys-surface, #fff); }
+    .top { position: sticky; top: calc(var(--top-bar-h) + var(--timer-banner-h, 0px)); z-index: 2; background: var(--mat-sys-surface, #fff); }
     .candidates { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
     .candidate { padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
     .candidate.chosen { border-color: var(--mat-sys-primary, #6750a4); }
@@ -300,7 +300,7 @@ export function mergeDrafts(base: RecipeDraft, extra: RecipeDraft): RecipeDraft 
             }
           </details>
         }
-        <app-import-action-bar class="top" label="Import actions (top)" [mode]="mode()" [saving]="saving()" [busy]="loading()" (save)="onSave()" (edit)="toggleMode()" (discard)="discard()" />
+        <app-import-action-bar #topBar class="top" label="Import actions (top)" [mode]="mode()" [saving]="saving()" [busy]="loading()" (save)="onSave()" (edit)="toggleMode()" (discard)="discard()" />
         @if (loading()) {
           <div class="loading reimporting" role="status" aria-live="polite" aria-busy="true">
             <mat-spinner diameter="20" />
@@ -329,7 +329,7 @@ export function mergeDrafts(base: RecipeDraft, extra: RecipeDraft): RecipeDraft 
             }
           }
           <!-- 'original': amounts and temperatures as parsed from the source, so the "check the quantities" banners check what was read -->
-          <app-recipe-view [recipe]="d.recipe" [imageUrl]="previewSrc()" [readOnly]="true" [mode]="'original'" />
+          <app-recipe-view [recipe]="d.recipe" [imageUrl]="previewSrc()" [readOnly]="true" [mode]="'original'" [resetKey]="d" />
           @if (saveError(); as e) {
             <p class="error" role="alert">{{ e }}</p>
           }
@@ -364,6 +364,23 @@ export class Import implements OnInit {
 
   private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
   private readonly editor = viewChild(RecipeEditor);
+  private readonly topBar = viewChild<unknown, ElementRef<HTMLElement>>('topBar', { read: ElementRef });
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  constructor() {
+    // The action bar pins under the top bar and can wrap to two lines on a phone, so its height is not constant. The
+    // recipe tabs pin just below it (never under it): measure it and hand the offset to them as a CSS variable.
+    effect((onCleanup) => {
+      const bar = this.topBar()?.nativeElement;
+      if (!bar || typeof ResizeObserver === 'undefined') return;
+      const apply = () =>
+        this.host.nativeElement.style.setProperty('--recipe-tabs-top', `calc(var(--top-bar-h) + var(--timer-banner-h, 0px) + ${bar.getBoundingClientRect().height}px)`);
+      apply();
+      const observer = new ResizeObserver(apply);
+      observer.observe(bar);
+      onCleanup(() => observer.disconnect());
+    });
+  }
   /** The editor resets when the draft changes, so the appender is off while the user has unsaved edits. */
   protected readonly editorDirty = computed(() => this.edited() || (this.editor()?.dirty() ?? false));
 

@@ -5,9 +5,13 @@
   </header>
 }
 
-<main class="content">
+<app-timer-banner />
+
+<main class="content" tabindex="-1">
   <router-outlet />
 </main>
+
+<app-timer-tray />
 
 @if (showNav()) {
   <nav class="bottom-nav" aria-label="Primary">

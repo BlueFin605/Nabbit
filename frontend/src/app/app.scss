@@ -26,7 +26,14 @@
 .content {
   flex: 1;
   padding: 16px;
-  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  /* The fixed finished-timers banner and running-timers tray (U2) sit over the page ends: keep the content clear. */
+  padding-top: calc(16px + var(--timer-banner-h, 0px));
+  padding-bottom: calc(80px + env(safe-area-inset-bottom) + var(--timer-tray-h, 0px));
+
+  /* Focus lands here when the last banner row is dismissed; it is not a control, so no ring. */
+  &:focus {
+    outline: none;
+  }
 }
 
 .bottom-nav {

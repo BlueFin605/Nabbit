@@ -45,6 +45,7 @@ test.describe('nested step groups', () => {
     expect((await api.recipe(seeded.id)).steps).toEqual(SAUCE_RECIPE);
 
     // Recipe view: headings, one numbered list per level (numbering restarts inside each group).
+    await page.getByTestId('tab-instructions').click();
     const steps = page.locator('ol.steps');
     await expect(steps.locator('> li:not(.group)')).toHaveText(['Preheat the oven.']);
     await expect(steps.getByRole('heading', { level: 3 })).toHaveText(['For the sauce', 'Spices']);
@@ -76,6 +77,7 @@ test.describe('nested step groups', () => {
   test('an existing flat recipe still renders as a flat numbered list', async ({ page, api }) => {
     const r = await api.seedRecipe('Fluffy Pancakes');
     await page.goto(`/recipes/${r.id}`);
+    await page.getByTestId('tab-instructions').click();
     const steps = page.locator('ol.steps');
     await expect(steps.locator('> li')).toHaveCount(2);
     await expect(steps.locator('li.group')).toHaveCount(0);
@@ -87,6 +89,7 @@ test.describe('nested step groups', () => {
     await page.getByLabel('Paste a link or recipe text').fill('https://nabbit-fixtures.test/sections.html');
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Layered Lasagne' })).toBeVisible();
+    await page.getByTestId('tab-instructions').click();
     // The read-only preview shows the groups; the editor behind Edit holds the same draft.
     await expect(page.locator('ol.steps').getByRole('heading', { level: 3 })).toHaveText(['For the ragu', 'For the white sauce']);
     await page.locator('button.toggle-edit').first().click();
@@ -103,6 +106,7 @@ test.describe('nested step groups', () => {
       { heading: 'For the ragu', steps: ['Brown the mince.', 'Add the tomatoes and simmer.'] },
       { heading: 'For the white sauce', steps: ['Warm the milk and whisk until thick.'] },
     ]);
+    await page.getByTestId('tab-instructions').click();
     await expect(page.locator('ol.steps').getByRole('heading', { level: 3 })).toHaveText(['For the ragu', 'For the white sauce']);
   });
 

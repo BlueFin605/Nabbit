@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Router, provideRouter } from '@angular/router';
+import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Subject, of, throwError } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -11,6 +12,10 @@ import { ApiClient } from '../../core/api/api-client';
 import type { Recipe } from '../../core/api/api.types';
 import { ListTarget } from '../lists/list-target';
 import { RecipeDetail, UNIT_MODE_KEY } from './recipe-detail';
+import { TAB_MEMORY_KEY, TAB_MEMORY_STORAGE } from './tab-memory';
+import { TimerService, TIMER_ALERTS } from '../../core/timers/timer.service';
+import { TIMER_STORAGE } from '../../core/timers/timer-store';
+import { TIMER_NOW, TIMER_TICKER } from '../../core/timers/timer.model';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -59,8 +64,30 @@ describe('RecipeDetail', () => {
   const ingredients = () =>
     Array.from(el().querySelectorAll('.ingredients li')).map((l) => l.textContent?.replace(/\s+/g, ' ').trim() ?? '');
 
-  async function setup(impl: () => unknown = () => of(recipe())) {
-    getRecipe = jest.fn(impl);
+  const tabButtons = () => Array.from(el().querySelectorAll<HTMLElement>('[role="tab"]'));
+  const showInstructions = async () => {
+    tabButtons()[1].click();
+    await settle();
+  };
+  /** In-memory stand-in for the tab memory's storage, so the spec never touches the real one. */
+  let tabStore = new Map<string, string>();
+  /** One fake clock and in-memory storage for the timers, so a spec never waits or touches the real ones. */
+  const timerClock = {
+    time: 1_800_000_000_000,
+    fn: null as null | (() => void),
+    advance(ms: number) {
+      for (let left = ms; left > 0; left -= 250) {
+        timerClock.time += Math.min(250, left);
+        timerClock.fn?.();
+      }
+    },
+  };
+  let timerStore = new Map<string, string>();
+
+  /** Set by a link setup: the routed harness the deep-link specs navigate with. */
+  let harness: RouterTestingHarness | null = null;
+  async function setup(impl: (id?: string) => unknown = () => of(recipe()), link?: string) {
+    getRecipe = jest.fn((id?: string) => impl(id));
     deleteRecipe = jest.fn(() => of(undefined));
     updateRecipe = jest.fn((_id: string, input: { servings: number }) => of({ ...recipe(), servings: input.servings, version: 2 }));
     addItems = jest.fn((_l: string, items: { name: string }[]) =>
@@ -72,18 +99,63 @@ describe('RecipeDetail', () => {
     remember = jest.fn();
     TestBed.configureTestingModule({
       providers: [
-        provideRouter([]),
+        link ? provideRouter([{ path: 'recipes/:id', component: RecipeDetail }], withComponentInputBinding()) : provideRouter([]),
         { provide: ApiClient, useValue: { getRecipe, updateRecipe, deleteRecipe, restoreRecipe: jest.fn(), addItems, deleteItem, getList } },
         { provide: ListTarget, useValue: { resolve, remember } },
+        {
+          provide: TAB_MEMORY_STORAGE,
+          useValue: {
+            getItem: (k: string) => tabStore.get(k) ?? null,
+            setItem: (k: string, v: string) => void tabStore.set(k, v),
+            removeItem: (k: string) => void tabStore.delete(k),
+          } as unknown as Storage,
+        },
+        {
+          provide: TIMER_STORAGE,
+          useValue: {
+            getItem: (k: string) => timerStore.get(k) ?? null,
+            setItem: (k: string, v: string) => void timerStore.set(k, v),
+            removeItem: (k: string) => void timerStore.delete(k),
+          } as unknown as Storage,
+        },
+        { provide: TIMER_NOW, useValue: () => timerClock.time },
+        {
+          provide: TIMER_TICKER,
+          useValue: {
+            start: (fn: () => void) => {
+              timerClock.fn = fn;
+              return () => {
+                timerClock.fn = null;
+              };
+            },
+          },
+        },
+        {
+          provide: TIMER_ALERTS,
+          useValue: { announceFinish: jest.fn(), requestPermissionOnce: jest.fn(), armAudioUnlock: jest.fn(), tick: jest.fn(), stopSound: jest.fn() },
+        },
       ],
     });
+    if (link) {
+      harness = await RouterTestingHarness.create();
+      await harness.navigateByUrl(link);
+      fixture = harness.fixture as unknown as ComponentFixture<RecipeDetail>;
+      await settle();
+      return;
+    }
     fixture = TestBed.createComponent(RecipeDetail);
     fixture.componentRef.setInput('id', 'r1');
     fixture.detectChanges();
     await settle();
   }
 
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    tabStore = new Map();
+    timerStore = new Map();
+    timerClock.time = 1_800_000_000_000;
+    timerClock.fn = null;
+  });
   afterEach(() => {
     delete (navigator as unknown as Record<string, unknown>)['wakeLock'];
   });
@@ -92,20 +164,63 @@ describe('RecipeDetail', () => {
     await setup();
     expect(el().querySelector('h1')?.textContent).toBe('Pancakes');
     expect(el().querySelector('img.photo')).not.toBeNull();
+    await showInstructions();
     expect(el().querySelectorAll('.steps li')).toHaveLength(2);
     expect(el().querySelector('.source a')?.getAttribute('href')).toBe('https://example.com/p');
     expect(el().querySelector('a[href="/recipes/r1/edit"]')).not.toBeNull();
   });
 
+  describe('tabs', () => {
+    it('passes the recipe id on, so the chosen tab is remembered under it', async () => {
+      await setup();
+      await showInstructions();
+      const stored = JSON.parse(tabStore.get(TAB_MEMORY_KEY) ?? '{}') as Record<string, { tab: string }>;
+      expect(stored['r1']?.tab).toBe('instructions');
+    });
+
+    it('opens on the remembered tab', async () => {
+      tabStore.set(TAB_MEMORY_KEY, JSON.stringify({ r1: { tab: 'instructions', lastUsedAt: 1 } }));
+      await setup();
+      expect(tabButtons()[1].getAttribute('aria-selected')).toBe('true');
+      expect(el().querySelectorAll('ol.steps > li')).toHaveLength(2);
+    });
+
+    it('renders the controls above the tab bar and the tab bar above the actions', async () => {
+      await setup();
+      const controls = el().querySelector('.controls') as Element;
+      const tablist = el().querySelector('[role="tablist"]') as Element;
+      const actions = el().querySelector('.actions') as Element;
+      expect(controls.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(tablist.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('opens on Ingredients, keeping the Instructions panel unbuilt until it is chosen', async () => {
+      await setup();
+      expect(tabButtons()[0].getAttribute('aria-selected')).toBe('true');
+      expect(el().querySelector('ol.steps')).toBeNull();
+    });
+
+    it('keeps Instructions selected when the scale changes', async () => {
+      await setup();
+      await showInstructions();
+      await click('button[aria-label="More servings"]');
+      expect(el().querySelector('output')?.textContent).toBe('5');
+      expect(tabButtons()[1].getAttribute('aria-selected')).toBe('true');
+      expect(el().querySelectorAll('ol.steps > li')).toHaveLength(2);
+    });
+  });
+
   describe('step groups', () => {
     it('flat steps render one top-level list with no headings or nested lists', async () => {
       await setup();
+      await showInstructions();
       expect(el().querySelectorAll('ol.steps')).toHaveLength(1);
       expect(el().querySelectorAll('.steps h3, .steps ol')).toHaveLength(0);
     });
 
     it('a group with a heading shows an h3 above its own ol', async () => {
       await setup(() => of(recipe(['Prep', { heading: 'Sauce', steps: ['Chop', 'Simmer'] }])));
+      await showInstructions();
       const h = el().querySelector('.steps h3');
       expect(h?.textContent?.trim()).toBe('Sauce');
       const inner = h?.parentElement?.querySelector('ol');
@@ -115,6 +230,7 @@ describe('RecipeDetail', () => {
 
     it('nests two deep with headings visible and native nested lists for numbering', async () => {
       await setup(() => of(recipe([{ heading: 'Outer', steps: ['A', { heading: 'Inner', steps: ['B', 'C'] }] }, 'Last'])));
+      await showInstructions();
       const top = el().querySelector('ol.steps') as Element;
       expect(top.querySelectorAll(':scope > li')).toHaveLength(2);
       const headings = Array.from(el().querySelectorAll('.steps h3')).map((h) => h.textContent?.trim());
@@ -124,6 +240,7 @@ describe('RecipeDetail', () => {
 
     it('a headingless group is an indented ol without an h3', async () => {
       await setup(() => of(recipe(['A', { steps: ['B', 'C'] }])));
+      await showInstructions();
       expect(el().querySelectorAll('.steps h3')).toHaveLength(0);
       expect(el().querySelectorAll('.steps ol')).toHaveLength(1);
       expect(el().querySelectorAll('.steps ol > li')).toHaveLength(2);
@@ -131,6 +248,7 @@ describe('RecipeDetail', () => {
 
     it('group li is not a list-item, so it does not consume a number in the parent ol', async () => {
       await setup(() => of(recipe(['Prep', { heading: 'Sauce', steps: ['Chop'] }, 'Last'])));
+      await showInstructions();
       const group = el().querySelector('.steps li.group') as HTMLElement;
       const computed = getComputedStyle(group).display;
       if (computed === 'block') {
@@ -148,6 +266,7 @@ describe('RecipeDetail', () => {
 
     it('converts temperatures inside nested steps in metric mode only', async () => {
       await setup(() => of(recipe([{ heading: 'Bake', steps: [{ steps: ['Heat oven to 350°F'] }] }])));
+      await showInstructions();
       expect(el().querySelector('.steps')?.textContent).toContain('180°C');
       await click('mat-button-toggle[value="original"] button');
       expect(el().querySelector('.steps')?.textContent).toContain('350°F');
@@ -160,6 +279,7 @@ describe('RecipeDetail', () => {
     expect(ingredients()[0]).toContain('sifted');
     expect(ingredients()[1]).toContain('salt to taste');
     expect(el().querySelectorAll('.ingredients li.fixed')).toHaveLength(1);
+    await showInstructions();
     expect(el().textContent).toContain('180°C');
   });
 
@@ -191,6 +311,7 @@ describe('RecipeDetail', () => {
     await setup();
     await click('mat-button-toggle[value="original"] button');
     expect(ingredients()[0]).toContain('2 cups flour');
+    await showInstructions();
     expect(el().textContent).toContain('350°F');
     expect(localStorage.getItem(UNIT_MODE_KEY)).toBe('original');
   });
@@ -818,4 +939,348 @@ describe('RecipeDetail', () => {
       expect(restoreBtn()).toBeNull();
     });
   });
+
+  describe('step timers', () => {
+    const chips = () => Array.from(el().querySelectorAll<HTMLElement>('[data-testid="step-timer"]'));
+    const timerRecipe = () =>
+      recipe([
+        'Heat oven to 350°F',
+        'Simmer for 20 minutes, then rest 5 minutes',
+        { heading: 'Sauce', steps: ['Whisk for 30 seconds', { heading: 'Finish', steps: ['Cook 1 hr 15 min until thick'] }] },
+        'Serve',
+      ]);
+
+    it('AC2.1.1: offers a chip on each duration, at any depth, and none on a temperature or a heading', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      expect(chips().map((c) => c.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['⏱ 20:00', '⏱ 5:00', '⏱ 0:30', '⏱ 1:15:00']);
+      expect(el().querySelectorAll('h3 [data-testid="step-timer"], h3 app-step-timer')).toHaveLength(0);
+      const first = el().querySelector('#step-0');
+      expect(first?.querySelector('app-step-timer')).toBeNull();
+      expect(el().querySelector('#step-2-1-0 app-step-timer')).not.toBeNull();
+    });
+
+    it('AC2.1.2: a step with two durations gets two independent chips', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      const items = el().querySelectorAll('#step-1 app-step-timer');
+      expect(items).toHaveLength(2);
+      (items[0].querySelector('button') as HTMLElement).click();
+      await settle();
+      expect(el().querySelectorAll('#step-1 [data-state="running"]')).toHaveLength(1);
+      expect(el().querySelectorAll('#step-1 [data-state="offered"]')).toHaveLength(1);
+    });
+
+    it('AC2.1.3: finds durations on the displayed text, so a converted temperature is not a time', async () => {
+      await setup(() => of(recipe(['Bake at 350 F for 20 min'])));
+      await showInstructions();
+      expect(chips().map((c) => c.textContent?.trim())).toEqual(['⏱ 20:00']);
+    });
+
+    it('starting a chip uses the recipe title and the displayed step text, and the timer survives the page', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      (chips()[0].closest('app-step-timer')!.querySelector('button') as HTMLElement).click();
+      await settle();
+      const service = TestBed.inject(TimerService);
+      expect(service.timers()).toHaveLength(1);
+      expect(service.timers()[0]).toMatchObject({
+        recipeId: 'r1',
+        recipeTitle: 'Pancakes',
+        stepPath: [1],
+        stepText: 'Simmer for 20 minutes, then rest 5 minutes',
+        durationIndex: 0,
+        durationSeconds: 1200,
+      });
+    });
+
+    it('AC2.1.6: starting a timer saves nothing to the recipe', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      (chips()[0].closest('app-step-timer')!.querySelector('button') as HTMLElement).click();
+      await settle();
+      expect(updateRecipe).not.toHaveBeenCalled();
+      expect(getRecipe).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows a chip already running from an earlier visit', async () => {
+      const service = () => TestBed.inject(TimerService);
+      await setup(() => of(timerRecipe()));
+      service().start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 1200 });
+      await showInstructions();
+      expect(el().querySelector('#step-1 [data-state="running"]')).not.toBeNull();
+    });
+
+    it('AC3.4.1 to AC3.4.3: the running count reaches the Instructions label while Ingredients is selected', async () => {
+      await setup(() => of(timerRecipe()));
+      const label = () => el().querySelector('[data-testid="tab-instructions"]')?.textContent?.trim();
+      expect(label()).toBe('Instructions');
+      const service = TestBed.inject(TimerService);
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 60 });
+      await settle();
+      expect(label()).toBe('Instructions · 1 timer');
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 1, durationSeconds: 300 });
+      service.start({ recipeId: 'other', recipeTitle: 'Soup', stepPath: [0], stepText: 'x', durationIndex: 0, durationSeconds: 300 });
+      await settle();
+      expect(label()).toBe('Instructions · 2 timers');
+      service.pause('r1|1|1');
+      await settle();
+      expect(label()).toBe('Instructions · 2 timers');
+      service.cancel('r1|1|0');
+      service.cancel('r1|1|1');
+      await settle();
+      expect(label()).toBe('Instructions');
+    });
+
+    it('a finished timer no longer counts', async () => {
+      await setup(() => of(timerRecipe()));
+      const service = TestBed.inject(TimerService);
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 5 });
+      timerClock.advance(5000);
+      await settle();
+      expect(el().querySelector('[data-testid="tab-instructions"]')?.textContent?.trim()).toBe('Instructions');
+    });
+
+    it('the label stays plain while Instructions is selected', async () => {
+      await setup(() => of(timerRecipe()));
+      const service = TestBed.inject(TimerService);
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 60 });
+      await showInstructions();
+      expect(el().querySelector('[data-testid="tab-instructions"]')?.textContent?.trim()).toBe('Instructions');
+    });
+
+    it('offers no chips in the unselected tab text and never stores timers on the tab memory', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      (chips()[0].closest('app-step-timer')!.querySelector('button') as HTMLElement).click();
+      await settle();
+      const stored = JSON.parse(tabStore.get(TAB_MEMORY_KEY) ?? '{}') as Record<string, { tab: string }>;
+      expect(Object.keys(stored)).toEqual(['r1']);
+    });
+  });
+
+
+  describe('step deep link (C4)', () => {
+    let frames: Map<number, FrameRequestCallback>;
+    let frameId: number;
+    let frameClock: number;
+    let cancelFrame: jest.SpyInstance;
+    let scrollIntoView: jest.Mock;
+    /** Runs the animation frames queued so far, `ms` after the last run. */
+    const runFrame = (ms = 16) => {
+      frameClock += ms;
+      const due = [...frames.values()];
+      frames.clear();
+      due.forEach((cb) => cb(frameClock));
+    };
+    /** A recipe with a group at index 2, so '2' is a heading and '2-0' a step inside it. */
+    const linkRecipe = () => recipe(['Prep', 'Simmer for 20 minutes', { heading: 'Sauce', steps: ['Whisk', 'Season'] }, 'Serve']);
+    const router = () => TestBed.inject(Router);
+    const selectedTab = () => tabButtons().findIndex((t) => t.getAttribute('aria-selected') === 'true');
+    const scrolledTo = () => scrollIntoView.mock.contexts.map((el) => (el as HTMLElement).id);
+
+    beforeEach(() => {
+      frames = new Map();
+      frameId = 0;
+      frameClock = 1000;
+      scrollIntoView = jest.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        frames.set(++frameId, cb);
+        return frameId;
+      });
+      cancelFrame = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => void frames.delete(id));
+    });
+    afterEach(() => {
+      // jsdom has no scrollIntoView: removing the stub puts things back as they were.
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      jest.restoreAllMocks();
+      harness = null;
+    });
+
+    it('cold load: opens Instructions, scrolls to the step and focuses it, then clears the parameters', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+      expect(document.activeElement?.id).toBe('step-1');
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('a step inside a group is found by its path', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=2-1');
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-2-1']);
+    });
+
+    it('the recipe already open: a second tap on the same link is handled again (S-16)', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      runFrame();
+      expect(router().url).toBe('/recipes/r1');
+      await harness!.navigateByUrl('/recipes/r1?tab=instructions&step=1');
+      await settle();
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1', 'step-1']);
+      expect(getRecipe).toHaveBeenCalledTimes(1);
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('a link to another step while the recipe is open scrolls to that step', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      runFrame();
+      await harness!.navigateByUrl('/recipes/r1?tab=instructions&step=3');
+      await settle();
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1', 'step-3']);
+    });
+
+    it('waits for a slow recipe load, then handles the link', async () => {
+      const pending = new Subject<Recipe>();
+      await setup(() => pending, '/recipes/r1?tab=instructions&step=1');
+      expect(selectedTab()).toBe(-1);
+      expect(frames.size).toBe(0);
+      pending.next(linkRecipe());
+      pending.complete();
+      await settle();
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+    });
+
+    it('drops the link when the recipe does not load', async () => {
+      await setup(() => throwError(() => ({ status: 404 })), '/recipes/r1?tab=instructions&step=1');
+      expect(el().textContent).toContain('Recipe not found');
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a step with no tab opens Instructions', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?step=1');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+    });
+
+    it('a tab with no step just opens that tab', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('a missing step opens Instructions at the top, with no message and no waiting', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=9');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(el().querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('a path that names a group heading is a missing step', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?step=2');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a path through a step as if it were a group is a missing step', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?step=1-0');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+    });
+
+    it.each([
+      ['an unknown tab', 'tab=bogus'],
+      ['a tab in the wrong case', 'tab=Instructions'],
+      ['a step that is not digits', 'step=abc'],
+      ['a step with a trailing dash', 'step=1-'],
+      ['a negative step', 'step=-1'],
+      ['a decimal step', 'step=1.5'],
+      ['a step of 41 characters', `step=${'1-'.repeat(20)}1`],
+      ['a script in the step', 'step=%3Cscript%3E'],
+    ])('SEC-3: %s is ignored', async (_name, query) => {
+      await setup(() => of(linkRecipe()), `/recipes/r1?${query}`);
+      expect(selectedTab()).toBe(0);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('keeps a good value when the other one is invalid', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=bogus&step=1');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+    });
+
+    it('clears only tab and step, leaving any other parameter', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1&keep=1');
+      expect(router().url).toBe('/recipes/r1?keep=1');
+    });
+
+    it('polls the anchor for at most 2 s counted from the first frame, then leaves things at the top', async () => {
+      // On the Ingredients tab the step is not rendered, so its anchor never appears.
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=ingredients&step=1');
+      expect(selectedTab()).toBe(0);
+      runFrame(5000); // a hidden tab: the first frame comes late, and the 2 s start here
+      expect(frames.size).toBe(1);
+      runFrame(1900);
+      expect(frames.size).toBe(1);
+      runFrame(100);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('stops polling when the page is destroyed', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=ingredients&step=1');
+      expect(frames.size).toBe(1);
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      expect(cancelFrame).toHaveBeenCalled();
+      runFrame();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a newer link cancels the one still being waited for', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=ingredients&step=1');
+      expect(frames.size).toBe(1);
+      await harness!.navigateByUrl('/recipes/r1?tab=instructions&step=3');
+      await settle();
+      runFrame();
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-3']);
+    });
+
+    it('C1: the remembered tab is unchanged afterwards', async () => {
+      tabStore.set(TAB_MEMORY_KEY, JSON.stringify({ r1: { tab: 'ingredients', lastUsedAt: 1 } }));
+      const before = tabStore.get(TAB_MEMORY_KEY);
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      runFrame();
+      expect(selectedTab()).toBe(1);
+      expect(tabStore.get(TAB_MEMORY_KEY)).toBe(before);
+    });
+
+    it('a link for another recipe loads that recipe and is handled against it, not the old one', async () => {
+      const other = (): Recipe => ({ ...recipe(['One', 'Two', 'Three', 'Four', 'Five']), id: 'r2', title: 'Other' });
+      await setup((id) => of(id === 'r2' ? other() : linkRecipe()), '/recipes/r1');
+      expect(el().querySelector('h1')?.textContent).toBe('Pancakes');
+      await harness!.navigateByUrl('/recipes/r2?tab=instructions&step=4');
+      await settle();
+      await settle();
+      expect(getRecipe).toHaveBeenCalledTimes(2);
+      expect(el().querySelector('h1')?.textContent).toBe('Other');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-4']);
+    });
+
+    it('ignores an emission with neither parameter', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions');
+      const calls = jest.spyOn(router(), 'navigate');
+      await harness!.navigateByUrl('/recipes/r1');
+      await settle();
+      expect(calls).not.toHaveBeenCalled();
+    });
+  });
+
 });

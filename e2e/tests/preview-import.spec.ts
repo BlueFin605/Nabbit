@@ -108,6 +108,9 @@ test.describe('import preview and action bar', () => {
     await page.getByLabel('Paste a link or recipe text').fill(LONG_RECIPE);
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Very Long Stew' })).toBeVisible();
+    // The steps are on the Instructions tab, and they are what makes the page long.
+    await page.getByTestId('tab-instructions').click();
+    await expect(page.locator('ol.steps li')).toHaveCount(30);
 
     const top = page.locator('app-import-action-bar.top');
     const topSave = top.locator('button.save');

@@ -203,7 +203,7 @@
 .fab {
   position: fixed;
   right: 16px;
-  bottom: calc(80px + env(safe-area-inset-bottom));
+  bottom: calc(80px + env(safe-area-inset-bottom) + var(--timer-tray-h, 0px));
   width: 64px;
   height: 64px;
   font-size: 2rem;

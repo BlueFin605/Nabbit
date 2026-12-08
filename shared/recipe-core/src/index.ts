@@ -12,7 +12,9 @@ export {
   anchorAmount,
 } from './scale';
 export type { AnchorTarget } from './scale';
-export type { ListItem, ShoppingList } from './lists';
+export { findDurations } from './durations';
+export type { FoundDuration } from './durations';
+export type { ListItem,ShoppingList } from './lists';
 export { CATEGORIES } from './lists';
 export {
   MAX_STEP_DEPTH,
