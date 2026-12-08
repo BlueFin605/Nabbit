@@ -4,12 +4,14 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { AvatarMenu } from './core/shell/avatar-menu';
 import { Auth } from './core/auth/auth';
 import { AppUpdates } from './core/shell/app-updates';
+import { TimerBanner } from './core/timers/timer-banner';
+import { TimerTray } from './core/timers/timer-tray';
 
 const HIDE_NAV_ON = ['/signin', '/callback'];
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, AvatarMenu],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, AvatarMenu, TimerBanner, TimerTray],
   templateUrl: './app.html',
   styleUrl: './app.scss',
 })

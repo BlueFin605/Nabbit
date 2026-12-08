@@ -6,6 +6,9 @@ html {
   --top-bar-h: calc(57px + env(safe-area-inset-top));
   /* Fixed bottom nav height (item + padding + border + safe area); snackbars offset by it. Keep in step with .bottom-nav in app.scss. */
   --bottom-nav-h: calc(73px + env(safe-area-inset-bottom));
+  /* Heights of the finished-timers banner and running-timers tray, written by those components; 0px while hidden. */
+  --timer-banner-h: 0px;
+  --timer-tray-h: 0px;
   scroll-padding-top: calc(var(--top-bar-h) + 8px);
   @include mat.theme(
     (
@@ -40,10 +43,15 @@ h1 {
 
 /* The persistent "new version" snackbar must not cover the fixed bottom nav or the recipes FAB. */
 .update-prompt {
-  /* nav + the recipes FAB (64px at 80px up) */
+  /* nav + the recipes FAB (64px at 80px up); the global snackbar rule below adds the tray */
   margin-bottom: calc(var(--bottom-nav-h) + 72px) !important;
   .mat-mdc-button-base,
   button {
     min-width: 44px;
   }
+}
+
+/* Every snackbar (update, undo, import) rises above the running-timers tray, which would otherwise cover it. */
+.cdk-overlay-pane:has(> .mat-mdc-snack-bar-container) {
+  margin-bottom: var(--timer-tray-h, 0px);
 }

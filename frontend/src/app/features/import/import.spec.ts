@@ -867,10 +867,10 @@ describe('Import', () => {
       expect(observer).toBeDefined();
       jest.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect);
       observer?.trigger();
-      expect(el().style.getPropertyValue('--recipe-tabs-top')).toBe('calc(var(--top-bar-h) + 96px)');
+      expect(el().style.getPropertyValue('--recipe-tabs-top')).toBe('calc(var(--top-bar-h) + var(--timer-banner-h, 0px) + 96px)');
       jest.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 52 } as DOMRect);
       observer?.trigger();
-      expect(el().style.getPropertyValue('--recipe-tabs-top')).toBe('calc(var(--top-bar-h) + 52px)');
+      expect(el().style.getPropertyValue('--recipe-tabs-top')).toBe('calc(var(--top-bar-h) + var(--timer-banner-h, 0px) + 52px)');
       fixture.destroy();
       expect(observer?.disconnect).toHaveBeenCalled();
     });

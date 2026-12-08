@@ -64,6 +64,8 @@
 
 .steps li {
   margin-bottom: 12px;
+  /* The deep link scrolls a step into view: land it below the top bar, the finished-timers banner and the 48px sticky tab bar. */
+  scroll-margin-top: calc(var(--top-bar-h) + var(--timer-banner-h, 0px) + 48px + 8px);
 }
 
 /* display:block (not list-item) so a group does not consume a number in the parent ol. */

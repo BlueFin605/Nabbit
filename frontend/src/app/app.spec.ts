@@ -4,6 +4,8 @@ import { Router, provideRouter } from '@angular/router';
 import { App } from './app';
 import { Auth } from './core/auth/auth';
 import { AvatarMenu } from './core/shell/avatar-menu';
+import { TimerService } from './core/timers/timer.service';
+import { fakeTimerClock, timerFakeProviders } from './testing/timer-fakes';
 
 @Component({ template: 'page' })
 class Page {}
@@ -15,8 +17,10 @@ function setup(authenticated = true, logoutResult = true) {
     isAuthenticated: () => user() !== null,
     logout: jest.fn(() => logoutResult),
   };
+  const timerFakes = timerFakeProviders(fakeTimerClock());
   TestBed.configureTestingModule({
     providers: [
+      ...timerFakes.providers,
       { provide: Auth, useValue: auth },
       provideRouter([
         { path: 'recipes', component: Page },
@@ -27,7 +31,7 @@ function setup(authenticated = true, logoutResult = true) {
     ],
   });
   const fixture = TestBed.createComponent(App);
-  return { fixture, auth, router: TestBed.inject(Router) };
+  return { fixture, auth, router: TestBed.inject(Router), timerFakes };
 }
 
 async function go(fixture: ComponentFixture<App>, router: Router, url: string) {
@@ -96,4 +100,48 @@ describe('App shell', () => {
     seen.push(value());
     expect(new Set(seen).size).toBe(seen.length);
   });
+
+  describe('timers (U2)', () => {
+    const start = (service: TimerService, over: Partial<{ recipeId: string; seconds: number }> = {}) =>
+      service.start({
+        recipeId: over.recipeId ?? 'r1',
+        recipeTitle: 'Pancakes',
+        stepPath: [0],
+        stepText: 'Simmer',
+        durationIndex: 0,
+        durationSeconds: over.seconds ?? 600,
+      });
+
+    it('mounts the banner and the tray beside the router outlet, and they are empty until a timer exists', async () => {
+      const { fixture, router } = setup();
+      await go(fixture, router, '/recipes');
+      expect(q(fixture, 'app-timer-banner')).not.toBeNull();
+      expect(q(fixture, 'app-timer-tray')).not.toBeNull();
+      expect(q(fixture, '[data-testid="timer-banner"]')).toBeNull();
+      expect(q(fixture, '[data-testid="timer-tray"]')).toBeNull();
+      expect(q(fixture, 'main.content')!.nextElementSibling).not.toBeNull();
+    });
+
+    it('shows the tray on every page while a timer runs, and the banner when it finishes', async () => {
+      const { fixture, router, timerFakes } = setup();
+      await go(fixture, router, '/lists');
+      const service = TestBed.inject(TimerService);
+      start(service, { seconds: 5 });
+      await go(fixture, router, '/lists');
+      expect(q(fixture, '[data-testid="timer-tray"]')).not.toBeNull();
+      timerFakes.clock.advance(5000);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q(fixture, '[data-testid="timer-tray"]')).toBeNull();
+      expect(q(fixture, '[data-testid="timer-banner"]')!.textContent).toContain('Pancakes: Simmer');
+    });
+
+    it('lets focus land on the page when the last banner row is dismissed', async () => {
+      const { fixture, router } = setup();
+      await go(fixture, router, '/recipes');
+      expect(q(fixture, 'main.content')!.getAttribute('tabindex')).toBe('-1');
+    });
+  });
+
 });

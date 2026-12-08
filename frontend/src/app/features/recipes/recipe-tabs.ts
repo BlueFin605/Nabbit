@@ -51,7 +51,7 @@ const isTab = (v: unknown): v is RecipeTab => v === 'ingredients' || v === 'inst
     }
     app-recipe-tabs .mat-mdc-tab-header {
       position: sticky;
-      top: var(--recipe-tabs-top, var(--top-bar-h, 0px));
+      top: var(--recipe-tabs-top, calc(var(--top-bar-h, 0px) + var(--timer-banner-h, 0px)));
       z-index: 2;
       background: var(--mat-sys-surface, #fff);
     }
