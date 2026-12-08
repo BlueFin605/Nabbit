@@ -2,6 +2,7 @@ import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
 import { agoText, spokenDuration } from './format';
+import { TimerAlerts } from './timer-alerts';
 import { TimerStore, settle } from './timer-store';
 import {
   MAX_TIMERS,
@@ -22,18 +23,10 @@ const TICK_MS = 250;
 /** A finish noticed this long after the timer ended is announced as late (A6). */
 const LATE_AFTER_MS = 2000;
 
-const noopAlerts: TimerAlertsPort = {
-  announceFinish: () => undefined,
-  requestPermissionOnce: () => undefined,
-  armAudioUnlock: () => undefined,
-  tick: () => undefined,
-  stopSound: () => undefined,
-};
-
-/** What the service alerts through. A token so the service stands alone and specs pass fakes. */
+/** What the service alerts through: the real alerts by default, and a token so specs pass fakes. */
 export const TIMER_ALERTS = new InjectionToken<TimerAlertsPort>('TIMER_ALERTS', {
   providedIn: 'root',
-  factory: () => noopAlerts,
+  factory: () => inject(TimerAlerts),
 });
 
 /** When a timer ends, or would end if it were resumed now: the order of the lists. */

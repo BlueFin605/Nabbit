@@ -3,6 +3,7 @@ import { computed, effect } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { formatCountdown } from './format';
 import { TIMER_ALERTS, TimerService } from './timer.service';
+import { TimerAlerts } from './timer-alerts';
 import { TIMER_STORAGE } from './timer-store';
 import {
   DAY_MS,
@@ -125,6 +126,13 @@ describe('TimerService', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     TestBed.resetTestingModule();
+  });
+
+  describe('wiring', () => {
+    it('uses the real TimerAlerts unless a spec replaces them', () => {
+      TestBed.resetTestingModule();
+      expect(TestBed.inject(TIMER_ALERTS)).toBe(TestBed.inject(TimerAlerts));
+    });
   });
 
   describe('start (T1)', () => {
