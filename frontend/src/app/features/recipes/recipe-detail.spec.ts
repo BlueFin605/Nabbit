@@ -12,6 +12,9 @@ import type { Recipe } from '../../core/api/api.types';
 import { ListTarget } from '../lists/list-target';
 import { RecipeDetail, UNIT_MODE_KEY } from './recipe-detail';
 import { TAB_MEMORY_KEY, TAB_MEMORY_STORAGE } from './tab-memory';
+import { TimerService, TIMER_ALERTS } from '../../core/timers/timer.service';
+import { TIMER_STORAGE } from '../../core/timers/timer-store';
+import { TIMER_NOW, TIMER_TICKER } from '../../core/timers/timer.model';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -67,6 +70,18 @@ describe('RecipeDetail', () => {
   };
   /** In-memory stand-in for the tab memory's storage, so the spec never touches the real one. */
   let tabStore = new Map<string, string>();
+  /** One fake clock and in-memory storage for the timers, so a spec never waits or touches the real ones. */
+  const timerClock = {
+    time: 1_800_000_000_000,
+    fn: null as null | (() => void),
+    advance(ms: number) {
+      for (let left = ms; left > 0; left -= 250) {
+        timerClock.time += Math.min(250, left);
+        timerClock.fn?.();
+      }
+    },
+  };
+  let timerStore = new Map<string, string>();
 
   async function setup(impl: () => unknown = () => of(recipe())) {
     getRecipe = jest.fn(impl);
@@ -92,6 +107,30 @@ describe('RecipeDetail', () => {
             removeItem: (k: string) => void tabStore.delete(k),
           } as unknown as Storage,
         },
+        {
+          provide: TIMER_STORAGE,
+          useValue: {
+            getItem: (k: string) => timerStore.get(k) ?? null,
+            setItem: (k: string, v: string) => void timerStore.set(k, v),
+            removeItem: (k: string) => void timerStore.delete(k),
+          } as unknown as Storage,
+        },
+        { provide: TIMER_NOW, useValue: () => timerClock.time },
+        {
+          provide: TIMER_TICKER,
+          useValue: {
+            start: (fn: () => void) => {
+              timerClock.fn = fn;
+              return () => {
+                timerClock.fn = null;
+              };
+            },
+          },
+        },
+        {
+          provide: TIMER_ALERTS,
+          useValue: { announceFinish: jest.fn(), requestPermissionOnce: jest.fn(), armAudioUnlock: jest.fn(), tick: jest.fn(), stopSound: jest.fn() },
+        },
       ],
     });
     fixture = TestBed.createComponent(RecipeDetail);
@@ -103,6 +142,9 @@ describe('RecipeDetail', () => {
   beforeEach(() => {
     localStorage.clear();
     tabStore = new Map();
+    timerStore = new Map();
+    timerClock.time = 1_800_000_000_000;
+    timerClock.fn = null;
   });
   afterEach(() => {
     delete (navigator as unknown as Record<string, unknown>)['wakeLock'];
@@ -887,4 +929,124 @@ describe('RecipeDetail', () => {
       expect(restoreBtn()).toBeNull();
     });
   });
+
+  describe('step timers', () => {
+    const chips = () => Array.from(el().querySelectorAll<HTMLElement>('[data-testid="step-timer"]'));
+    const timerRecipe = () =>
+      recipe([
+        'Heat oven to 350°F',
+        'Simmer for 20 minutes, then rest 5 minutes',
+        { heading: 'Sauce', steps: ['Whisk for 30 seconds', { heading: 'Finish', steps: ['Cook 1 hr 15 min until thick'] }] },
+        'Serve',
+      ]);
+
+    it('AC2.1.1: offers a chip on each duration, at any depth, and none on a temperature or a heading', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      expect(chips().map((c) => c.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['⏱ 20:00', '⏱ 5:00', '⏱ 0:30', '⏱ 1:15:00']);
+      expect(el().querySelectorAll('h3 [data-testid="step-timer"], h3 app-step-timer')).toHaveLength(0);
+      const first = el().querySelector('#step-0');
+      expect(first?.querySelector('app-step-timer')).toBeNull();
+      expect(el().querySelector('#step-2-1-0 app-step-timer')).not.toBeNull();
+    });
+
+    it('AC2.1.2: a step with two durations gets two independent chips', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      const items = el().querySelectorAll('#step-1 app-step-timer');
+      expect(items).toHaveLength(2);
+      (items[0].querySelector('button') as HTMLElement).click();
+      await settle();
+      expect(el().querySelectorAll('#step-1 [data-state="running"]')).toHaveLength(1);
+      expect(el().querySelectorAll('#step-1 [data-state="offered"]')).toHaveLength(1);
+    });
+
+    it('AC2.1.3: finds durations on the displayed text, so a converted temperature is not a time', async () => {
+      await setup(() => of(recipe(['Bake at 350 F for 20 min'])));
+      await showInstructions();
+      expect(chips().map((c) => c.textContent?.trim())).toEqual(['⏱ 20:00']);
+    });
+
+    it('starting a chip uses the recipe title and the displayed step text, and the timer survives the page', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      (chips()[0].closest('app-step-timer')!.querySelector('button') as HTMLElement).click();
+      await settle();
+      const service = TestBed.inject(TimerService);
+      expect(service.timers()).toHaveLength(1);
+      expect(service.timers()[0]).toMatchObject({
+        recipeId: 'r1',
+        recipeTitle: 'Pancakes',
+        stepPath: [1],
+        stepText: 'Simmer for 20 minutes, then rest 5 minutes',
+        durationIndex: 0,
+        durationSeconds: 1200,
+      });
+    });
+
+    it('AC2.1.6: starting a timer saves nothing to the recipe', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      (chips()[0].closest('app-step-timer')!.querySelector('button') as HTMLElement).click();
+      await settle();
+      expect(updateRecipe).not.toHaveBeenCalled();
+      expect(getRecipe).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows a chip already running from an earlier visit', async () => {
+      const service = () => TestBed.inject(TimerService);
+      await setup(() => of(timerRecipe()));
+      service().start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 1200 });
+      await showInstructions();
+      expect(el().querySelector('#step-1 [data-state="running"]')).not.toBeNull();
+    });
+
+    it('AC3.4.1 to AC3.4.3: the running count reaches the Instructions label while Ingredients is selected', async () => {
+      await setup(() => of(timerRecipe()));
+      const label = () => el().querySelector('[data-testid="tab-instructions"]')?.textContent?.trim();
+      expect(label()).toBe('Instructions');
+      const service = TestBed.inject(TimerService);
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 60 });
+      await settle();
+      expect(label()).toBe('Instructions · 1 timer');
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 1, durationSeconds: 300 });
+      service.start({ recipeId: 'other', recipeTitle: 'Soup', stepPath: [0], stepText: 'x', durationIndex: 0, durationSeconds: 300 });
+      await settle();
+      expect(label()).toBe('Instructions · 2 timers');
+      service.pause('r1|1|1');
+      await settle();
+      expect(label()).toBe('Instructions · 2 timers');
+      service.cancel('r1|1|0');
+      service.cancel('r1|1|1');
+      await settle();
+      expect(label()).toBe('Instructions');
+    });
+
+    it('a finished timer no longer counts', async () => {
+      await setup(() => of(timerRecipe()));
+      const service = TestBed.inject(TimerService);
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 5 });
+      timerClock.advance(5000);
+      await settle();
+      expect(el().querySelector('[data-testid="tab-instructions"]')?.textContent?.trim()).toBe('Instructions');
+    });
+
+    it('the label stays plain while Instructions is selected', async () => {
+      await setup(() => of(timerRecipe()));
+      const service = TestBed.inject(TimerService);
+      service.start({ recipeId: 'r1', recipeTitle: 'Pancakes', stepPath: [1], stepText: 'x', durationIndex: 0, durationSeconds: 60 });
+      await showInstructions();
+      expect(el().querySelector('[data-testid="tab-instructions"]')?.textContent?.trim()).toBe('Instructions');
+    });
+
+    it('offers no chips in the unselected tab text and never stores timers on the tab memory', async () => {
+      await setup(() => of(timerRecipe()));
+      await showInstructions();
+      (chips()[0].closest('app-step-timer')!.querySelector('button') as HTMLElement).click();
+      await settle();
+      const stored = JSON.parse(tabStore.get(TAB_MEMORY_KEY) ?? '{}') as Record<string, { tab: string }>;
+      expect(Object.keys(stored)).toEqual(['r1']);
+    });
+  });
+
 });

@@ -57,12 +57,16 @@ export function agoText(elapsedMs: number): string {
   return `${hours} hour${hours === 1 ? '' : 's'} ago`;
 }
 
-/** The accessible name of an offered chip. */
-export function startName(durationSeconds: number, rangeLabel?: string): string {
-  const adjective = parts(durationSeconds)
+/** The length as an adjective for a name: "20 minute", "1 hour 15 minute". */
+export function timerWord(durationSeconds: number): string {
+  return parts(durationSeconds)
     .map((p) => `${p.n} ${p.unit}`)
     .join(' ');
-  const base = `Start ${adjective} timer`;
+}
+
+/** The accessible name of an offered chip. */
+export function startName(durationSeconds: number, rangeLabel?: string): string {
+  const base = `Start ${timerWord(durationSeconds)} timer`;
   return rangeLabel ? `${base}, recipe says ${spokenRange(rangeLabel)}` : base;
 }
 

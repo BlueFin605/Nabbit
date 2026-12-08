@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { convertTemperatures, type Ingredient } from '@nabbit/recipe-core';
@@ -215,6 +217,14 @@ describe('RecipeView', () => {
       setupHost((h) => h.showEnd.set(false));
       expect(hostEl().querySelectorAll('.end')).toHaveLength(0);
       expect(hostEl().querySelectorAll('[data-testid="step"]')).toHaveLength(5);
+    });
+  });
+
+  describe('no timer code (C1 to C3)', () => {
+    it.each(['recipe-view.ts', 'recipe-tabs.ts'])('%s imports nothing from core/timers', (file) => {
+      const source = readFileSync(join(__dirname, file), 'utf8');
+      expect(source).not.toContain('core/timers');
+      expect(source).not.toMatch(/TimerService|findDurations/);
     });
   });
 });

@@ -812,6 +812,15 @@ describe('Import', () => {
       expect(q('app-recipe-view h1')?.textContent).toContain('Pancakes');
     });
 
+    it('offers no step timers in the preview, even for a step with a time in it', async () => {
+      await imported(() => of(result({ recipe: { title: 'Pancakes', servings: 4, ingredients: [ing()], steps: ['Simmer for 20 minutes'], tags: [] } })));
+      showInstructions(el());
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(el().querySelectorAll('app-recipe-view [data-testid="step"]')).toHaveLength(1);
+      expect(el().querySelector('app-step-timer')).toBeNull();
+    });
+
     it('renders the action bar twice, top (sticky) and bottom', async () => {
       await imported();
       expect(el().querySelectorAll('app-import-action-bar')).toHaveLength(2);

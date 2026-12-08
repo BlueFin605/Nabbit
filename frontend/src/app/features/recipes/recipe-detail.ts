@@ -8,9 +8,11 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import {
   anchorAmount,
+  findDurations,
   formatQuantity,
   isScaleAnchor,
   scaleIngredient,
+  type FoundDuration,
   type Ingredient,
   type Unit,
 } from '@nabbit/recipe-core';
@@ -25,6 +27,8 @@ import { AddToListDialog, listItemName, type AddToListData, type AddToListResult
 import { ListTarget } from '../lists/list-target';
 import { RestoreSizeDialog, type RestoreSizeData } from './restore-size-dialog';
 import { RecipeView } from './recipe-view';
+import { StepTimerChip } from './step-timer-chip';
+import { TimerService } from '../../core/timers/timer.service';
 import { anchorFactor, formatFactor, roundHalf, unitsInFamily } from './scale-state';
 
 export const UNIT_MODE_KEY = 'nabbit.unitMode';
@@ -58,7 +62,7 @@ function readMode(): Mode {
 /** Single recipe view: scaled ingredients, steps, unit toggle and keep-awake. Scaling is client-side only. */
 @Component({
   selector: 'app-recipe-detail',
-  imports: [RecipeView, RouterLink, MatButtonModule, MatButtonToggleModule, MatSlideToggleModule],
+  imports: [RecipeView, StepTimerChip, RouterLink, MatButtonModule, MatButtonToggleModule, MatSlideToggleModule],
   styleUrl: './recipe-detail.scss',
   template: `
     @switch (load().status) {
@@ -87,6 +91,8 @@ function readMode(): Mode {
             [recipeId]="r.id"
             [mode]="mode()"
             [added]="added()"
+            [runningCount]="timers.countFor(r.id)"
+            [stepEnd]="stepEnd"
             (addOne)="addOne($event)"
           >
           <div controls>
@@ -185,6 +191,19 @@ function readMode(): Mode {
           </div>
           </app-recipe-view>
 
+          <ng-template #stepEnd let-path let-text="stepText">
+            @for (d of durationsFor(text); track d.index) {
+              <app-step-timer
+                [recipeId]="r.id"
+                [recipeTitle]="r.title"
+                [stepPath]="path"
+                [stepText]="text"
+                [duration]="d"
+                [index]="d.index"
+              />
+            }
+          </ng-template>
+
           <div class="actions">
             <a mat-stroked-button [routerLink]="['/recipes', r.id, 'edit']">Edit</a>
             <button mat-flat-button type="button" (click)="addToList()">Add to list</button>
@@ -203,6 +222,9 @@ export class RecipeDetail implements OnInit {
   private readonly router = inject(Router);
   private readonly deleter = inject(RecipeDeleter);
   private readonly listTarget = inject(ListTarget);
+  protected readonly timers = inject(TimerService);
+  /** findDurations per step text (NFR3.9): change detection never repeats the parse. Cleared when the recipe is fetched again. */
+  private readonly durationCache = new Map<string, FoundDuration[]>();
 
   /** Bound from the `:id` route param via withComponentInputBinding. */
   readonly id = input<string>();
@@ -308,6 +330,16 @@ export class RecipeDetail implements OnInit {
     });
   }
 
+  /** The timers a step's displayed text offers (C3). Cached per text. */
+  protected durationsFor(text: string): FoundDuration[] {
+    let found = this.durationCache.get(text);
+    if (!found) {
+      found = findDurations(text);
+      this.durationCache.set(text, found);
+    }
+    return found;
+  }
+
   ngOnInit(): void {
     this.fetch();
   }
@@ -328,6 +360,7 @@ export class RecipeDetail implements OnInit {
     }
     this.api.getRecipe(id).subscribe({
       next: (recipe) => {
+        this.durationCache.clear();
         this.load.set(recipe.deletedAt ? { status: 'notFound' } : { status: 'ok', recipe });
         this.openScaleMode(recipe);
       },
