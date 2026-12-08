@@ -7,6 +7,7 @@ import { NEVER, Subject, of, throwError } from 'rxjs';
 import type { Ingredient, StepNode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { ImportErrorCode, ImportResult, Recipe, RecipeInput } from '../../core/api/api.types';
+import { TAB_MEMORY_STORAGE } from '../recipes/tab-memory';
 import { IMPORT_ERROR_MESSAGES, Import, NEEDS_TEXT_GENERIC_MESSAGE, NEEDS_TEXT_YOUTUBE_MESSAGE, RERUN_NOT_RECIPE_MESSAGE, RERUN_NO_TRANSCRIPT_MESSAGE, STALE_RESULT_MESSAGE, canonicalInstagramUrl, canonicalYoutubeUrl, firstUrl, isInstagramUrl, isYoutubeUrl, mergeDrafts, toImportRequest } from './import';
 
 const ing = (): Ingredient => ({
@@ -29,7 +30,33 @@ const result = (over: Partial<ImportResult['draft']> = {}, imageUrl?: string, ca
 });
 const httpErr = (status: number, error?: unknown) => throwError(() => new HttpErrorResponse({ status, error }));
 
+/** jsdom has no ResizeObserver: a minimal one that the spec can trigger by hand. */
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  readonly observe = jest.fn();
+  readonly unobserve = jest.fn();
+  readonly disconnect = jest.fn();
+  constructor(private readonly callback: () => void) {
+    FakeResizeObserver.instances.push(this);
+  }
+  trigger(): void {
+    this.callback();
+  }
+}
+
 describe('Import', () => {
+  let tabStorage: { getItem: jest.Mock; setItem: jest.Mock; removeItem: jest.Mock };
+  beforeEach(() => {
+    FakeResizeObserver.instances = [];
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeResizeObserver;
+    tabStorage = { getItem: jest.fn(() => null), setItem: jest.fn(), removeItem: jest.fn() };
+  });
+  afterEach(() => {
+    delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+  });
+  const showInstructions = (root: HTMLElement) => {
+    root.querySelectorAll<HTMLElement>('app-recipe-view [role="tab"]')[1].click();
+  };
   let importRecipe: jest.Mock;
   let createRecipe: jest.Mock;
   let importImage: jest.Mock;
@@ -42,7 +69,11 @@ describe('Import', () => {
     createRecipe = jest.fn(() => of({ id: 'new1' } as Recipe));
     importImage = jest.fn(() => of({ imageKey: 'o/img.jpg' }));
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: ApiClient, useValue: { importRecipe, createRecipe, importImage } }],
+      providers: [
+        provideRouter([]),
+        { provide: ApiClient, useValue: { importRecipe, createRecipe, importImage } },
+        { provide: TAB_MEMORY_STORAGE, useValue: tabStorage },
+      ],
     });
     snack = jest.spyOn(TestBed.inject(MatSnackBar), 'open').mockReturnValue(undefined as never);
     fixture = TestBed.createComponent(Import);
@@ -584,6 +615,22 @@ describe('Import', () => {
       expect(body.steps).toEqual(['Mix', 'Bake']);
     });
 
+    it('a second import opens on Ingredients even when the first was left on Instructions', async () => {
+      await toAppender(onlyOnce(() => of(result()), () => of(result({ recipe: { title: 'Other', servings: 2, ingredients: [ing()], steps: ['A'], tags: [] } }))));
+      showInstructions(el());
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const selected = () => Array.from(el().querySelectorAll('app-recipe-view [role="tab"]')).findIndex((t) => t.getAttribute('aria-selected') === 'true');
+      expect(selected()).toBe(1);
+      writeComment('the comment');
+      q('.add-comment')?.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('app-recipe-view h1')?.textContent).toContain('Other');
+      expect(selected()).toBe(0);
+      expect(tabStorage.setItem).not.toHaveBeenCalled();
+    });
+
     it('with an unknown caption, sends just the comment and MERGES, skipping duplicates', async () => {
       const comment = result({
         confidence: 'ai',
@@ -779,10 +826,44 @@ describe('Import', () => {
 
     it('the preview shows quantities and temperatures as written in the source (not unit-converted)', async () => {
       await imported(() => of(result({ recipe: { title: 'Pancakes', servings: 4, ingredients: [ing()], steps: ['Bake at 350°F'], tags: [] } })));
+      expect(q('app-recipe-view')?.textContent).toContain('1 cup');
+      showInstructions(el());
+      fixture.detectChanges();
       const view = q('app-recipe-view')?.textContent ?? '';
       expect(view).toContain('1 cup');
       expect(view).not.toContain('240');
       expect(view).toContain('350°F');
+    });
+
+    it('shows the Ingredients / Instructions tabs, opens on Ingredients and remembers nothing', async () => {
+      await imported();
+      const tabs = Array.from(el().querySelectorAll<HTMLElement>('app-recipe-view [role="tab"]'));
+      expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Ingredients', 'Instructions']);
+      expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+      showInstructions(el());
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('app-recipe-view ol.steps')).not.toBeNull();
+      expect(tabStorage.getItem).not.toHaveBeenCalled();
+      expect(tabStorage.setItem).not.toHaveBeenCalled();
+      // The actions stay available on both tabs.
+      expect(all('app-import-action-bar .save')).toHaveLength(2);
+    });
+
+    it('pins the tab bar under the action bar, whatever height that has, and stops watching when destroyed', async () => {
+      await imported();
+      fixture.detectChanges();
+      const bar = q('app-import-action-bar.top') as HTMLElement;
+      const observer = FakeResizeObserver.instances.find((o) => o.observe.mock.calls.some(([t]) => t === bar));
+      expect(observer).toBeDefined();
+      jest.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect);
+      observer?.trigger();
+      expect(el().style.getPropertyValue('--recipe-tabs-top')).toBe('calc(var(--top-bar-h) + 96px)');
+      jest.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 52 } as DOMRect);
+      observer?.trigger();
+      expect(el().style.getPropertyValue('--recipe-tabs-top')).toBe('calc(var(--top-bar-h) + 52px)');
+      fixture.destroy();
+      expect(observer?.disconnect).toHaveBeenCalled();
     });
 
     it('Save from the top and from the bottom bar each save once', async () => {

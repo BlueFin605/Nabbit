@@ -45,6 +45,7 @@ test.describe('journey 12: YouTube import', () => {
     await expect(sourceBanner(page)).toContainText('From the video transcript - check quantities');
     await expect(page.getByRole('note').filter({ hasText: 'AI-assisted - check the ingredients' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Use the video transcript instead' })).toHaveCount(0);
+    await page.getByTestId('tab-instructions').click();
     await expect(page.locator('ol.steps li')).toHaveCount(3);
     await expect(page.locator('ol.steps li ol, ol.steps li ul')).toHaveCount(0);
 

@@ -61,9 +61,14 @@ test.describe('journey 11: Instagram paste and AI-assisted import', () => {
     await page.getByText('Recipe in a comment?').click();
     await page.getByLabel('Paste the comment').fill('Ingredients\n1 cup rice\n2 eggs\n3 carrots\n\nMethod\n1. Cook the rice.\n2. Stir in the eggs.');
     await page.getByRole('button', { name: 'Add and re-import' }).click();
-
     await expect(rows).toHaveCount(3);
-    await expect(page.locator('ol.steps li').first()).toContainText('Cook the rice.');
+    // The re-import swaps in a new draft, which opens on Ingredients, so keep choosing Instructions until the new
+    // draft's steps are showing (the click can land just before the result arrives).
+    await expect(rows).toHaveCount(3);
+    await expect(async () => {
+      await page.getByTestId('tab-instructions').click();
+      await expect(page.locator('ol.steps li').first()).toContainText('Cook the rice.', { timeout: 1000 });
+    }).toPass();
     await expect(page.locator('ol.steps li')).toHaveCount(2);
   });
 
@@ -97,7 +102,12 @@ test.describe('journey 11: Instagram paste and AI-assisted import', () => {
     await appender.click();
     await page.getByLabel('Paste the comment').fill('[[fake-not-recipe]] here it is: stock, onion, carrots');
     await page.getByRole('button', { name: 'Add and re-import' }).click();
-    await expect(page.locator('ol.steps li').filter({ hasText: 'Simmer everything in the stock.' })).toBeVisible();
+    // The comment re-import swaps in a new draft, which opens on Ingredients, so keep choosing Instructions until the
+    // new draft's steps are showing (the click can land just before the result arrives).
+    await expect(async () => {
+      await page.getByTestId('tab-instructions').click();
+      await expect(page.locator('ol.steps li').filter({ hasText: 'Simmer everything in the stock.' })).toBeVisible({ timeout: 1000 });
+    }).toPass();
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByText('Photo found, will be saved')).toBeVisible();
 

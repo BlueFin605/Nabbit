@@ -11,6 +11,7 @@ import { ApiClient } from '../../core/api/api-client';
 import type { Recipe } from '../../core/api/api.types';
 import { ListTarget } from '../lists/list-target';
 import { RecipeDetail, UNIT_MODE_KEY } from './recipe-detail';
+import { TAB_MEMORY_KEY, TAB_MEMORY_STORAGE } from './tab-memory';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -59,6 +60,14 @@ describe('RecipeDetail', () => {
   const ingredients = () =>
     Array.from(el().querySelectorAll('.ingredients li')).map((l) => l.textContent?.replace(/\s+/g, ' ').trim() ?? '');
 
+  const tabButtons = () => Array.from(el().querySelectorAll<HTMLElement>('[role="tab"]'));
+  const showInstructions = async () => {
+    tabButtons()[1].click();
+    await settle();
+  };
+  /** In-memory stand-in for the tab memory's storage, so the spec never touches the real one. */
+  let tabStore = new Map<string, string>();
+
   async function setup(impl: () => unknown = () => of(recipe())) {
     getRecipe = jest.fn(impl);
     deleteRecipe = jest.fn(() => of(undefined));
@@ -75,6 +84,14 @@ describe('RecipeDetail', () => {
         provideRouter([]),
         { provide: ApiClient, useValue: { getRecipe, updateRecipe, deleteRecipe, restoreRecipe: jest.fn(), addItems, deleteItem, getList } },
         { provide: ListTarget, useValue: { resolve, remember } },
+        {
+          provide: TAB_MEMORY_STORAGE,
+          useValue: {
+            getItem: (k: string) => tabStore.get(k) ?? null,
+            setItem: (k: string, v: string) => void tabStore.set(k, v),
+            removeItem: (k: string) => void tabStore.delete(k),
+          } as unknown as Storage,
+        },
       ],
     });
     fixture = TestBed.createComponent(RecipeDetail);
@@ -83,7 +100,10 @@ describe('RecipeDetail', () => {
     await settle();
   }
 
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    tabStore = new Map();
+  });
   afterEach(() => {
     delete (navigator as unknown as Record<string, unknown>)['wakeLock'];
   });
@@ -92,20 +112,63 @@ describe('RecipeDetail', () => {
     await setup();
     expect(el().querySelector('h1')?.textContent).toBe('Pancakes');
     expect(el().querySelector('img.photo')).not.toBeNull();
+    await showInstructions();
     expect(el().querySelectorAll('.steps li')).toHaveLength(2);
     expect(el().querySelector('.source a')?.getAttribute('href')).toBe('https://example.com/p');
     expect(el().querySelector('a[href="/recipes/r1/edit"]')).not.toBeNull();
   });
 
+  describe('tabs', () => {
+    it('passes the recipe id on, so the chosen tab is remembered under it', async () => {
+      await setup();
+      await showInstructions();
+      const stored = JSON.parse(tabStore.get(TAB_MEMORY_KEY) ?? '{}') as Record<string, { tab: string }>;
+      expect(stored['r1']?.tab).toBe('instructions');
+    });
+
+    it('opens on the remembered tab', async () => {
+      tabStore.set(TAB_MEMORY_KEY, JSON.stringify({ r1: { tab: 'instructions', lastUsedAt: 1 } }));
+      await setup();
+      expect(tabButtons()[1].getAttribute('aria-selected')).toBe('true');
+      expect(el().querySelectorAll('ol.steps > li')).toHaveLength(2);
+    });
+
+    it('renders the controls above the tab bar and the tab bar above the actions', async () => {
+      await setup();
+      const controls = el().querySelector('.controls') as Element;
+      const tablist = el().querySelector('[role="tablist"]') as Element;
+      const actions = el().querySelector('.actions') as Element;
+      expect(controls.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(tablist.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('opens on Ingredients, keeping the Instructions panel unbuilt until it is chosen', async () => {
+      await setup();
+      expect(tabButtons()[0].getAttribute('aria-selected')).toBe('true');
+      expect(el().querySelector('ol.steps')).toBeNull();
+    });
+
+    it('keeps Instructions selected when the scale changes', async () => {
+      await setup();
+      await showInstructions();
+      await click('button[aria-label="More servings"]');
+      expect(el().querySelector('output')?.textContent).toBe('5');
+      expect(tabButtons()[1].getAttribute('aria-selected')).toBe('true');
+      expect(el().querySelectorAll('ol.steps > li')).toHaveLength(2);
+    });
+  });
+
   describe('step groups', () => {
     it('flat steps render one top-level list with no headings or nested lists', async () => {
       await setup();
+      await showInstructions();
       expect(el().querySelectorAll('ol.steps')).toHaveLength(1);
       expect(el().querySelectorAll('.steps h3, .steps ol')).toHaveLength(0);
     });
 
     it('a group with a heading shows an h3 above its own ol', async () => {
       await setup(() => of(recipe(['Prep', { heading: 'Sauce', steps: ['Chop', 'Simmer'] }])));
+      await showInstructions();
       const h = el().querySelector('.steps h3');
       expect(h?.textContent?.trim()).toBe('Sauce');
       const inner = h?.parentElement?.querySelector('ol');
@@ -115,6 +178,7 @@ describe('RecipeDetail', () => {
 
     it('nests two deep with headings visible and native nested lists for numbering', async () => {
       await setup(() => of(recipe([{ heading: 'Outer', steps: ['A', { heading: 'Inner', steps: ['B', 'C'] }] }, 'Last'])));
+      await showInstructions();
       const top = el().querySelector('ol.steps') as Element;
       expect(top.querySelectorAll(':scope > li')).toHaveLength(2);
       const headings = Array.from(el().querySelectorAll('.steps h3')).map((h) => h.textContent?.trim());
@@ -124,6 +188,7 @@ describe('RecipeDetail', () => {
 
     it('a headingless group is an indented ol without an h3', async () => {
       await setup(() => of(recipe(['A', { steps: ['B', 'C'] }])));
+      await showInstructions();
       expect(el().querySelectorAll('.steps h3')).toHaveLength(0);
       expect(el().querySelectorAll('.steps ol')).toHaveLength(1);
       expect(el().querySelectorAll('.steps ol > li')).toHaveLength(2);
@@ -131,6 +196,7 @@ describe('RecipeDetail', () => {
 
     it('group li is not a list-item, so it does not consume a number in the parent ol', async () => {
       await setup(() => of(recipe(['Prep', { heading: 'Sauce', steps: ['Chop'] }, 'Last'])));
+      await showInstructions();
       const group = el().querySelector('.steps li.group') as HTMLElement;
       const computed = getComputedStyle(group).display;
       if (computed === 'block') {
@@ -148,6 +214,7 @@ describe('RecipeDetail', () => {
 
     it('converts temperatures inside nested steps in metric mode only', async () => {
       await setup(() => of(recipe([{ heading: 'Bake', steps: [{ steps: ['Heat oven to 350°F'] }] }])));
+      await showInstructions();
       expect(el().querySelector('.steps')?.textContent).toContain('180°C');
       await click('mat-button-toggle[value="original"] button');
       expect(el().querySelector('.steps')?.textContent).toContain('350°F');
@@ -160,6 +227,7 @@ describe('RecipeDetail', () => {
     expect(ingredients()[0]).toContain('sifted');
     expect(ingredients()[1]).toContain('salt to taste');
     expect(el().querySelectorAll('.ingredients li.fixed')).toHaveLength(1);
+    await showInstructions();
     expect(el().textContent).toContain('180°C');
   });
 
@@ -191,6 +259,7 @@ describe('RecipeDetail', () => {
     await setup();
     await click('mat-button-toggle[value="original"] button');
     expect(ingredients()[0]).toContain('2 cups flour');
+    await showInstructions();
     expect(el().textContent).toContain('350°F');
     expect(localStorage.getItem(UNIT_MODE_KEY)).toBe('original');
   });

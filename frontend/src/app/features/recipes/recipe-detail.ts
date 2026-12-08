@@ -84,6 +84,7 @@ function readMode(): Mode {
             [recipe]="viewRecipe()!"
             [imageUrl]="r.imageKey ? imageSrc(r.imageKey) : undefined"
             [readOnly]="false"
+            [recipeId]="r.id"
             [mode]="mode()"
             [added]="added()"
             (addOne)="addOne($event)"
