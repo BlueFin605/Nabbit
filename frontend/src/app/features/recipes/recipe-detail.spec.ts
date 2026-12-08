@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Router, provideRouter } from '@angular/router';
+import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Subject, of, throwError } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -83,8 +84,10 @@ describe('RecipeDetail', () => {
   };
   let timerStore = new Map<string, string>();
 
-  async function setup(impl: () => unknown = () => of(recipe())) {
-    getRecipe = jest.fn(impl);
+  /** Set by a link setup: the routed harness the deep-link specs navigate with. */
+  let harness: RouterTestingHarness | null = null;
+  async function setup(impl: (id?: string) => unknown = () => of(recipe()), link?: string) {
+    getRecipe = jest.fn((id?: string) => impl(id));
     deleteRecipe = jest.fn(() => of(undefined));
     updateRecipe = jest.fn((_id: string, input: { servings: number }) => of({ ...recipe(), servings: input.servings, version: 2 }));
     addItems = jest.fn((_l: string, items: { name: string }[]) =>
@@ -96,7 +99,7 @@ describe('RecipeDetail', () => {
     remember = jest.fn();
     TestBed.configureTestingModule({
       providers: [
-        provideRouter([]),
+        link ? provideRouter([{ path: 'recipes/:id', component: RecipeDetail }], withComponentInputBinding()) : provideRouter([]),
         { provide: ApiClient, useValue: { getRecipe, updateRecipe, deleteRecipe, restoreRecipe: jest.fn(), addItems, deleteItem, getList } },
         { provide: ListTarget, useValue: { resolve, remember } },
         {
@@ -133,6 +136,13 @@ describe('RecipeDetail', () => {
         },
       ],
     });
+    if (link) {
+      harness = await RouterTestingHarness.create();
+      await harness.navigateByUrl(link);
+      fixture = harness.fixture as unknown as ComponentFixture<RecipeDetail>;
+      await settle();
+      return;
+    }
     fixture = TestBed.createComponent(RecipeDetail);
     fixture.componentRef.setInput('id', 'r1');
     fixture.detectChanges();
@@ -1046,6 +1056,230 @@ describe('RecipeDetail', () => {
       await settle();
       const stored = JSON.parse(tabStore.get(TAB_MEMORY_KEY) ?? '{}') as Record<string, { tab: string }>;
       expect(Object.keys(stored)).toEqual(['r1']);
+    });
+  });
+
+
+  describe('step deep link (C4)', () => {
+    let frames: Map<number, FrameRequestCallback>;
+    let frameId: number;
+    let frameClock: number;
+    let cancelFrame: jest.SpyInstance;
+    let scrollIntoView: jest.Mock;
+    /** Runs the animation frames queued so far, `ms` after the last run. */
+    const runFrame = (ms = 16) => {
+      frameClock += ms;
+      const due = [...frames.values()];
+      frames.clear();
+      due.forEach((cb) => cb(frameClock));
+    };
+    /** A recipe with a group at index 2, so '2' is a heading and '2-0' a step inside it. */
+    const linkRecipe = () => recipe(['Prep', 'Simmer for 20 minutes', { heading: 'Sauce', steps: ['Whisk', 'Season'] }, 'Serve']);
+    const router = () => TestBed.inject(Router);
+    const selectedTab = () => tabButtons().findIndex((t) => t.getAttribute('aria-selected') === 'true');
+    const scrolledTo = () => scrollIntoView.mock.contexts.map((el) => (el as HTMLElement).id);
+
+    beforeEach(() => {
+      frames = new Map();
+      frameId = 0;
+      frameClock = 1000;
+      scrollIntoView = jest.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        frames.set(++frameId, cb);
+        return frameId;
+      });
+      cancelFrame = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => void frames.delete(id));
+    });
+    afterEach(() => {
+      // jsdom has no scrollIntoView: removing the stub puts things back as they were.
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      jest.restoreAllMocks();
+      harness = null;
+    });
+
+    it('cold load: opens Instructions, scrolls to the step and focuses it, then clears the parameters', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+      expect(document.activeElement?.id).toBe('step-1');
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('a step inside a group is found by its path', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=2-1');
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-2-1']);
+    });
+
+    it('the recipe already open: a second tap on the same link is handled again (S-16)', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      runFrame();
+      expect(router().url).toBe('/recipes/r1');
+      await harness!.navigateByUrl('/recipes/r1?tab=instructions&step=1');
+      await settle();
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1', 'step-1']);
+      expect(getRecipe).toHaveBeenCalledTimes(1);
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('a link to another step while the recipe is open scrolls to that step', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      runFrame();
+      await harness!.navigateByUrl('/recipes/r1?tab=instructions&step=3');
+      await settle();
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1', 'step-3']);
+    });
+
+    it('waits for a slow recipe load, then handles the link', async () => {
+      const pending = new Subject<Recipe>();
+      await setup(() => pending, '/recipes/r1?tab=instructions&step=1');
+      expect(selectedTab()).toBe(-1);
+      expect(frames.size).toBe(0);
+      pending.next(linkRecipe());
+      pending.complete();
+      await settle();
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+    });
+
+    it('drops the link when the recipe does not load', async () => {
+      await setup(() => throwError(() => ({ status: 404 })), '/recipes/r1?tab=instructions&step=1');
+      expect(el().textContent).toContain('Recipe not found');
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a step with no tab opens Instructions', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?step=1');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+    });
+
+    it('a tab with no step just opens that tab', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('a missing step opens Instructions at the top, with no message and no waiting', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=9');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(el().querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('a path that names a group heading is a missing step', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?step=2');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a path through a step as if it were a group is a missing step', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?step=1-0');
+      expect(selectedTab()).toBe(1);
+      expect(frames.size).toBe(0);
+    });
+
+    it.each([
+      ['an unknown tab', 'tab=bogus'],
+      ['a tab in the wrong case', 'tab=Instructions'],
+      ['a step that is not digits', 'step=abc'],
+      ['a step with a trailing dash', 'step=1-'],
+      ['a negative step', 'step=-1'],
+      ['a decimal step', 'step=1.5'],
+      ['a step of 41 characters', `step=${'1-'.repeat(20)}1`],
+      ['a script in the step', 'step=%3Cscript%3E'],
+    ])('SEC-3: %s is ignored', async (_name, query) => {
+      await setup(() => of(linkRecipe()), `/recipes/r1?${query}`);
+      expect(selectedTab()).toBe(0);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(router().url).toBe('/recipes/r1');
+    });
+
+    it('keeps a good value when the other one is invalid', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=bogus&step=1');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-1']);
+    });
+
+    it('clears only tab and step, leaving any other parameter', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1&keep=1');
+      expect(router().url).toBe('/recipes/r1?keep=1');
+    });
+
+    it('polls the anchor for at most 2 s counted from the first frame, then leaves things at the top', async () => {
+      // On the Ingredients tab the step is not rendered, so its anchor never appears.
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=ingredients&step=1');
+      expect(selectedTab()).toBe(0);
+      runFrame(5000); // a hidden tab: the first frame comes late, and the 2 s start here
+      expect(frames.size).toBe(1);
+      runFrame(1900);
+      expect(frames.size).toBe(1);
+      runFrame(100);
+      expect(frames.size).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('stops polling when the page is destroyed', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=ingredients&step=1');
+      expect(frames.size).toBe(1);
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      expect(cancelFrame).toHaveBeenCalled();
+      runFrame();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a newer link cancels the one still being waited for', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=ingredients&step=1');
+      expect(frames.size).toBe(1);
+      await harness!.navigateByUrl('/recipes/r1?tab=instructions&step=3');
+      await settle();
+      runFrame();
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-3']);
+    });
+
+    it('C1: the remembered tab is unchanged afterwards', async () => {
+      tabStore.set(TAB_MEMORY_KEY, JSON.stringify({ r1: { tab: 'ingredients', lastUsedAt: 1 } }));
+      const before = tabStore.get(TAB_MEMORY_KEY);
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions&step=1');
+      runFrame();
+      expect(selectedTab()).toBe(1);
+      expect(tabStore.get(TAB_MEMORY_KEY)).toBe(before);
+    });
+
+    it('a link for another recipe loads that recipe and is handled against it, not the old one', async () => {
+      const other = (): Recipe => ({ ...recipe(['One', 'Two', 'Three', 'Four', 'Five']), id: 'r2', title: 'Other' });
+      await setup((id) => of(id === 'r2' ? other() : linkRecipe()), '/recipes/r1');
+      expect(el().querySelector('h1')?.textContent).toBe('Pancakes');
+      await harness!.navigateByUrl('/recipes/r2?tab=instructions&step=4');
+      await settle();
+      await settle();
+      expect(getRecipe).toHaveBeenCalledTimes(2);
+      expect(el().querySelector('h1')?.textContent).toBe('Other');
+      expect(selectedTab()).toBe(1);
+      runFrame();
+      expect(scrolledTo()).toEqual(['step-4']);
+    });
+
+    it('ignores an emission with neither parameter', async () => {
+      await setup(() => of(linkRecipe()), '/recipes/r1?tab=instructions');
+      const calls = jest.spyOn(router(), 'navigate');
+      await harness!.navigateByUrl('/recipes/r1');
+      await settle();
+      expect(calls).not.toHaveBeenCalled();
     });
   });
 

@@ -1,6 +1,19 @@
-import { Component, DestroyRef, computed, inject, input, signal, type OnInit } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
-import { map, switchMap } from 'rxjs';
+import {
+  Component,
+  DestroyRef,
+  Injector,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  type OnInit,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink, type ParamMap } from '@angular/router';
+import { map, switchMap, type Subscription } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatButtonModule } from '@angular/material/button';
@@ -11,9 +24,11 @@ import {
   findDurations,
   formatQuantity,
   isScaleAnchor,
+  isStepGroup,
   scaleIngredient,
   type FoundDuration,
   type Ingredient,
+  type StepNode,
   type Unit,
 } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
@@ -28,6 +43,7 @@ import { ListTarget } from '../lists/list-target';
 import { RestoreSizeDialog, type RestoreSizeData } from './restore-size-dialog';
 import { RecipeView } from './recipe-view';
 import { StepTimerChip } from './step-timer-chip';
+import type { RecipeTab } from './tab-memory';
 import { TimerService } from '../../core/timers/timer.service';
 import { anchorFactor, formatFactor, roundHalf, unitsInFamily } from './scale-state';
 
@@ -36,6 +52,30 @@ export const MIN_SERVINGS = 1;
 export const MAX_SERVINGS = 99;
 
 type Mode = 'metric' | 'original';
+
+/** A step deep link (C4) after validation: the tab and step it names, either of which may be absent. */
+interface DeepLink {
+  tab: RecipeTab | null;
+  step: number[] | null;
+}
+
+/** The step deep link's `step` value: indexes joined by "-", at most 40 characters (SEC-3). */
+const STEP_PARAM = /^[0-9]+(-[0-9]+)*$/;
+/** How long to wait for a step's anchor to render before leaving Instructions at the top (C4). */
+const ANCHOR_WAIT_MS = 2000;
+
+/** Whether `path` names a step (a leaf), not a missing node or a group heading. */
+function isStepPath(steps: readonly StepNode[], path: readonly number[]): boolean {
+  let nodes: readonly StepNode[] = steps;
+  for (let depth = 0; depth < path.length; depth++) {
+    const node: StepNode | undefined = nodes[path[depth]];
+    if (node === undefined) return false;
+    if (depth === path.length - 1) return !isStepGroup(node);
+    if (!isStepGroup(node)) return false;
+    nodes = node.steps;
+  }
+  return false;
+}
 type ScaleMode = 'servings' | { ingredientId: string };
 const TOO_LARGE_MSG = 'This recipe is too large to keep a backup of the original size.';
 
@@ -92,6 +132,7 @@ function readMode(): Mode {
             [mode]="mode()"
             [added]="added()"
             [runningCount]="timers.countFor(r.id)"
+            [(selectedTab)]="selectedTab"
             [stepEnd]="stepEnd"
             (addOne)="addOne($event)"
           >
@@ -220,6 +261,8 @@ export class RecipeDetail implements OnInit {
   private readonly dialog = inject(MatDialog);
   private readonly snack = inject(MatSnackBar);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly injector = inject(Injector);
   private readonly deleter = inject(RecipeDeleter);
   private readonly listTarget = inject(ListTarget);
   protected readonly timers = inject(TimerService);
@@ -322,11 +365,31 @@ export class RecipeDetail implements OnInit {
     }
   };
 
+  /** The shown tab (C1). Set by the deep link; a person's tap is written back. Never saved from here. */
+  protected readonly selectedTab = signal<RecipeTab | null>(null);
+  /** A deep link waiting for its recipe to load. */
+  private pending: DeepLink | null = null;
+  private cancelAnchorWait: (() => void) | null = null;
+  private fetchSub: Subscription | null = null;
+  private loadedId: string | undefined;
+  private started = false;
+
   constructor() {
     document.addEventListener('visibilitychange', this.onVisibility);
     this.destroyRef.onDestroy(() => {
       document.removeEventListener('visibilitychange', this.onVisibility);
+      this.cancelAnchorWait?.();
+      this.fetchSub?.unsubscribe();
       void this.release();
+    });
+    // C4: reactive to the query parameters, so a tap on a tray or banner row while this recipe is open is still handled.
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => this.onQueryParams(params));
+    // The router reuses this component when the id changes (a tray row for another recipe), so load the new recipe.
+    effect(() => {
+      const id = this.id();
+      untracked(() => {
+        if (this.started && id !== this.loadedId) this.changeRecipe();
+      });
     });
   }
 
@@ -341,7 +404,85 @@ export class RecipeDetail implements OnInit {
   }
 
   ngOnInit(): void {
+    this.started = true;
     this.fetch();
+  }
+
+  private changeRecipe(): void {
+    this.load.set({ status: 'loading' });
+    this.conflict.set(false);
+    this.sizeError.set(null);
+    this.selectedTab.set(null);
+    this.resetScale();
+    this.fetch();
+  }
+
+  /** Validates the link (SEC-3) and either handles it now or keeps it until its recipe has loaded. */
+  private onQueryParams(params: ParamMap): void {
+    const rawTab = params.get('tab');
+    const rawStep = params.get('step');
+    if (rawTab === null && rawStep === null) return; // includes the emission the clearing causes (R-07)
+    const tab: RecipeTab | null = rawTab === 'ingredients' || rawTab === 'instructions' ? rawTab : null;
+    const step =
+      rawStep !== null && rawStep.length <= 40 && STEP_PARAM.test(rawStep) ? rawStep.split('-').map((n) => Number(n)) : null;
+    this.cancelAnchorWait?.(); // a newer link replaces the one being waited for
+    this.cancelAnchorWait = null;
+    this.pending = { tab, step };
+    if (this.linkReady()) this.applyLink();
+  }
+
+  /** The recipe the page is on has loaded. The route's own id is used because the input may not have caught up yet. */
+  private linkReady(): boolean {
+    const r = this.recipe();
+    const id = this.route.snapshot.paramMap.get('id') ?? this.id();
+    return !!r && r.id === id;
+  }
+
+  private applyLink(): void {
+    const link = this.pending;
+    const recipe = this.recipe();
+    this.pending = null;
+    if (!link || !recipe) return;
+    // Consumed once: only tab and step go, so a second tap on the same link is a fresh change (R-03).
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { tab: null, step: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    const found = link.step !== null && isStepPath(recipe.steps, link.step);
+    // A step is only on Instructions; a link that names a missing step still opens it, at the top (Q4).
+    const tab = link.tab ?? (link.step !== null ? 'instructions' : null);
+    const shown = link.step !== null && !found ? 'instructions' : tab;
+    if (shown) this.selectedTab.set(shown);
+    if (found && link.step) this.scrollToStep(link.step);
+  }
+
+  /** Polls each animation frame, for at most 2 s counted from the first frame that runs, for the step to render (C4). */
+  private scrollToStep(path: readonly number[]): void {
+    const id = `step-${path.join('-')}`;
+    let started: number | null = null;
+    let frame = 0;
+    let cancelled = false;
+    const tick = (now: number): void => {
+      if (cancelled) return;
+      started ??= now;
+      const el = document.getElementById(id);
+      if (el) {
+        this.cancelAnchorWait = null;
+        el.scrollIntoView({ block: 'start' });
+        el.focus({ preventScroll: true });
+      } else if (now - started < ANCHOR_WAIT_MS) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        this.cancelAnchorWait = null;
+      }
+    };
+    this.cancelAnchorWait = () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+    frame = requestAnimationFrame(tick);
   }
 
   /** Refetches after a version conflict; drops the unsaved size change. */
@@ -358,14 +499,28 @@ export class RecipeDetail implements OnInit {
       this.load.set({ status: 'notFound' });
       return;
     }
-    this.api.getRecipe(id).subscribe({
+    this.loadedId = id;
+    this.fetchSub?.unsubscribe();
+    this.fetchSub = this.api.getRecipe(id).subscribe({
       next: (recipe) => {
         this.durationCache.clear();
         this.load.set(recipe.deletedAt ? { status: 'notFound' } : { status: 'ok', recipe });
         this.openScaleMode(recipe);
+        // After the new recipe has rendered: the tabs reset their override when the recipe changes, and that must come first.
+        if (this.pending) {
+          afterNextRender(
+            () => {
+              if (this.linkReady()) this.applyLink();
+              else this.pending = null; // the recipe is gone: drop the link
+            },
+            { injector: this.injector },
+          );
+        }
       },
-      error: (err: { status?: number }) =>
-        this.load.set({ status: err?.status === 404 || err?.status === 410 ? 'notFound' : 'error' }),
+      error: (err: { status?: number }) => {
+        this.pending = null;
+        this.load.set({ status: err?.status === 404 || err?.status === 410 ? 'notFound' : 'error' });
+      },
     });
   }
 
