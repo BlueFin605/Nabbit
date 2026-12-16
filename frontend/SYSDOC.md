@@ -21,7 +21,7 @@ What this is: the Angular 22 installable PWA (standalone components, signals, zo
 
 `npm run build -w frontend` reads `NG_APP_API_BASE_URL`, `NG_APP_COGNITO_REGION`, `NG_APP_COGNITO_USER_POOL_ID`, `NG_APP_COGNITO_CLIENT_ID`, `NG_APP_COGNITO_DOMAIN` (host only, no scheme) and `NG_APP_COGNITO_REDIRECT_URI`. All six set: validated (https, non-local API) and baked in. None set: a placeholder environment is written so CI compiles (not deployable). Some set: the build fails. Optional `NG_APP_IMAGE_BASE_URL` (default `/img`, the same-origin CloudFront image path; set only if images are served from another origin) is outside that set. `environment.production.ts` is committed as the placeholder; the build rewrites it.
 
-Output is `dist/browser/` (`index.html`, `ngsw.json`, hashed chunks), which is what Home's Deploy Nabbit workflow locates and syncs.
+Output is `dist/browser/` (`index.html`, `ngsw.json`, hashed chunks), which is what a deployment syncs to the SPA bucket.
 
 Local dev (`ng serve`, `environment.ts`; the Angular dev server excludes `@nabbit/recipe-core` from prebundling in `angular.json` because Vite cannot resolve its extensionless TS imports): API `http://localhost:3000`, auth disabled with a JWT-shaped mock token (`mockDevToken` in `auth.ts`, `sub` = the dev user, which the local backend decodes). The `e2e` build configuration swaps in a generated `environment.e2e.ts` (same, other API port); see `../e2e/SYSDOC.md`.
 
