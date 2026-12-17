@@ -1,5 +1,8 @@
-import { expect, test, seedIngredient } from '../fixtures/api';
+import { expect, test, seedIngredient, useMetricUnits } from '../fixtures/api';
 import type { Page } from '@playwright/test';
+
+// The app default is As written; these specs pin metric amounts, so they start in Metric.
+test.beforeEach(({ page }) => useMetricUnits(page));
 
 const MOZZARELLA = {
   title: 'Mozzarella',

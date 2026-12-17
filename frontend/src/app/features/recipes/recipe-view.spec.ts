@@ -1,10 +1,18 @@
+import type * as RecipeCore from '@nabbit/recipe-core';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { convertTemperatures, type Ingredient } from '@nabbit/recipe-core';
+import { convertStepTemperatures, formatQuantity, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 import { RecipeView, type RecipeViewModel } from './recipe-view';
 import { TAB_MEMORY_STORAGE } from './tab-memory';
+
+// The module's exports cannot be spied on directly (they are getters on a frozen namespace), so the module is replaced by
+// itself with `formatQuantity` wrapped in a counting mock that still runs the real function. Nothing else changes.
+jest.mock('@nabbit/recipe-core', () => {
+  const actual = jest.requireActual<typeof RecipeCore>('@nabbit/recipe-core');
+  return { ...actual, formatQuantity: jest.fn(actual.formatQuantity) };
+});
 
 const flour: Ingredient = {
   id: 'i1',
@@ -43,7 +51,7 @@ const nested = (): RecipeViewModel['steps'] => [
 class StepEndHost {
   recipe: RecipeViewModel = draft(nested());
   recipeId: string | null = 'r9';
-  readonly mode = signal<'metric' | 'original'>('metric');
+  readonly mode = signal<UnitMode>('metric');
   readonly showEnd = signal(true);
 }
 
@@ -89,13 +97,59 @@ describe('RecipeView', () => {
     expect(group.querySelector(':scope li.group li')?.textContent?.trim()).toBe('Stir');
   });
 
-  it('shows ingredients with metric amounts by default and original amounts on request', () => {
+  it('shows ingredients as written by default, and in metric and imperial on request', () => {
     setup(draft());
-    expect(el().querySelector('.ingredients li')?.textContent).toContain('480 ml flour');
+    expect(el().querySelector('.ingredients li')?.textContent).toContain('2 cup');
     expect(el().querySelector('.ingredients .note')?.textContent).toContain('sifted');
+    fixture.componentRef.setInput('mode', 'metric');
+    fixture.detectChanges();
+    expect(el().querySelector('.ingredients li')?.textContent).toContain('480 ml flour');
+    fixture.componentRef.setInput('mode', 'imperial');
+    fixture.detectChanges();
+    const imperial = formatQuantity(flour, 'imperial');
+    expect(imperial).not.toBe(formatQuantity(flour, 'metric'));
+    expect(el().querySelector('.ingredients .qty')?.textContent).toBe(imperial);
+    expect(el().querySelector('.ingredients li')?.textContent).not.toContain('480 ml');
     fixture.componentRef.setInput('mode', 'original');
     fixture.detectChanges();
-    expect(el().querySelector('.ingredients li')?.textContent).toContain('2 cup');
+    expect(el().querySelector('.ingredients .qty')?.textContent).toBe(formatQuantity(flour, 'original'));
+  });
+
+  describe('step temperatures follow the mode', () => {
+    const steps = ['Heat oven to 350°F', 'Boil at 100 C', 'Add 2 cups of water and 500 g flour'];
+    const shown = () => Array.from(el().querySelectorAll('ol.steps > li')).map((l) => l.textContent?.trim());
+
+    it('leaves the text untouched in As written (the default)', () => {
+      setup(draft(steps));
+      showInstructions();
+      expect(shown()).toEqual(steps);
+    });
+
+    it('converts Fahrenheit to Celsius in Metric and never touches amounts', () => {
+      setup(draft(steps), { mode: 'metric' });
+      showInstructions();
+      expect(shown()).toEqual(steps.map((s) => convertStepTemperatures(s, 'metric')));
+      expect(shown()[0]).toContain('°C');
+      expect(shown()[2]).toBe(steps[2]);
+    });
+
+    it('converts Celsius to Fahrenheit in Imperial and never touches amounts', () => {
+      setup(draft(steps), { mode: 'imperial' });
+      showInstructions();
+      expect(shown()).toEqual(steps.map((s) => convertStepTemperatures(s, 'imperial')));
+      expect(shown()[1]).toContain('°F');
+      expect(shown()[2]).toBe(steps[2]);
+    });
+
+    it('converts steps inside nested groups too', () => {
+      setup(draft(['Prep', { heading: 'Bake', steps: ['Oven at 200 C', { heading: 'Inner', steps: ['Then 180 C'] }] }]), {
+        mode: 'imperial',
+      });
+      showInstructions();
+      const text = Array.from(el().querySelectorAll('[data-testid="step"]')).map((l) => l.textContent?.trim());
+      expect(text).toEqual(['Prep', convertStepTemperatures('Oven at 200 C', 'imperial'), convertStepTemperatures('Then 180 C', 'imperial')]);
+      expect(text[1]).toContain('°F');
+    });
   });
 
   it('shows the photo only when imageUrl is set', () => {
@@ -191,7 +245,7 @@ describe('RecipeView', () => {
       const ends = Array.from(hostEl().querySelectorAll<HTMLElement>('.end'));
       expect(ends.map((e) => e.getAttribute('data-id'))).toEqual(['0', '1', '2-0', '2-1', '2-2-0']);
       expect(ends.every((e) => e.getAttribute('data-recipe') === 'r9')).toBe(true);
-      expect(ends.map((e) => e.textContent)).toEqual(['Prep', convertTemperatures('Heat oven to 350°F'), 'Chop', 'Whisk', 'Stir']);
+      expect(ends.map((e) => e.textContent)).toEqual(['Prep', convertStepTemperatures('Heat oven to 350°F', 'metric'), 'Chop', 'Whisk', 'Stir']);
       // Never inside a group heading item's own text line.
       expect(hostEl().querySelectorAll('li.group > .end, li.group > h3 .end')).toHaveLength(0);
     });
@@ -208,6 +262,16 @@ describe('RecipeView', () => {
       expect(hostEl().querySelectorAll<HTMLElement>('.end')[1].textContent).toBe('Heat oven to 350°F');
     });
 
+    it('gives Imperial text in Imperial mode', () => {
+      setupHost((h) => {
+        h.recipe = draft(['Boil at 100 C']);
+        h.mode.set('imperial');
+      });
+      const text = hostEl().querySelector<HTMLElement>('.end')?.textContent ?? '';
+      expect(text).toBe(convertStepTemperatures('Boil at 100 C', 'imperial'));
+      expect(text).toContain('°F');
+    });
+
     it('passes a null recipe id through', () => {
       setupHost((h) => (h.recipeId = null));
       expect(hostEl().querySelector('.end')?.getAttribute('data-recipe')).toBeNull();
@@ -217,6 +281,107 @@ describe('RecipeView', () => {
       setupHost((h) => h.showEnd.set(false));
       expect(hostEl().querySelectorAll('.end')).toHaveLength(0);
       expect(hostEl().querySelectorAll('[data-testid="step"]')).toHaveLength(5);
+    });
+  });
+
+  describe('units display: performance, safety and fallbacks (U3 NFR)', () => {
+    const modes: UnitMode[] = ['original', 'metric', 'imperial'];
+    const formatCalls = jest.mocked(formatQuantity);
+    const quantityTexts = () => Array.from(el().querySelectorAll('.ingredients .qty')).map((q) => q.textContent ?? '');
+    const stepTexts = () => Array.from(el().querySelectorAll('[data-testid="step"]')).map((s) => s.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+
+    it('NFR1.3: a second pass with no change does no formatting work, and a mode change formats each line once', () => {
+      setup(draft(), { mode: 'metric' });
+      expect(formatCalls).toHaveBeenCalled();
+      formatCalls.mockClear();
+      fixture.detectChanges();
+      fixture.componentRef.setInput('mode', 'metric'); // the same value again
+      fixture.detectChanges();
+      expect(formatCalls).not.toHaveBeenCalled();
+      fixture.componentRef.setInput('mode', 'imperial');
+      fixture.detectChanges();
+      expect(formatCalls).toHaveBeenCalledTimes(1); // one ingredient, formatted once
+    });
+
+    it('NFR1.4: a 40-ingredient, 30-step recipe updates every line and step in one change cycle on a mode change', () => {
+      const many: Ingredient[] = Array.from({ length: 40 }, (_, n) => ({
+        id: `i${n}`,
+        original: `${n + 1} cups item${n}`,
+        quantity: n + 1,
+        unit: 'cup',
+        name: `item${n}`,
+        scalable: true,
+        metric: { quantity: (n + 1) * 240, unit: 'ml' },
+      }));
+      const longSteps = Array.from({ length: 30 }, (_, n) => `Step ${n} bake at ${150 + n} C`);
+      setup(draft(longSteps, { ingredients: many }), { mode: 'metric' });
+      expect(quantityTexts()).toEqual(many.map((i) => formatQuantity(i, 'metric')));
+      const before = quantityTexts();
+      formatCalls.mockClear();
+      fixture.componentRef.setInput('mode', 'imperial');
+      fixture.detectChanges(); // one cycle, no further settling
+      expect(formatCalls).toHaveBeenCalledTimes(40); // counted before the spec itself calls formatQuantity below
+      expect(quantityTexts()).toEqual(many.map((i) => formatQuantity(i, 'imperial')));
+      expect(quantityTexts()).not.toEqual(before);
+      showInstructions();
+      expect(stepTexts()).toEqual(longSteps.map((s) => convertStepTemperatures(s, 'imperial')));
+      expect(stepTexts()[0]).toContain('°F');
+      fixture.componentRef.setInput('mode', 'metric');
+      fixture.detectChanges();
+      expect(stepTexts()).toEqual(longSteps.map((s) => convertStepTemperatures(s, 'metric')));
+    });
+
+    it.each(modes)('NFR7.3: markup in a name, a note and a step is literal text in %s mode', (mode) => {
+      const hostile: Ingredient = { ...flour, id: 'h1', name: '<b>x</b> flour', note: '<i>y</i>' };
+      setup(draft(['Stir <b>x</b> in', 'Bake at 180 C <img src=x onerror=alert(1)>'], { ingredients: [hostile] }), { mode, readOnly: false });
+      expect(el().querySelector('.ingredients li')?.textContent).toContain('<b>x</b> flour');
+      expect(el().querySelector('.ingredients .note')?.textContent).toContain('<i>y</i>');
+      expect(el().querySelector('.add-one')?.getAttribute('aria-label')).toBe('Add <b>x</b> flour to shopping list');
+      showInstructions();
+      expect(stepTexts()[0]).toBe('Stir <b>x</b> in');
+      expect(stepTexts()[1]).toContain('<img src=x onerror=alert(1)>');
+      expect(el().querySelectorAll('.ingredients b, .ingredients i, ol.steps b, ol.steps img')).toHaveLength(0);
+    });
+
+    it.each(modes)('NFR2.1: a range, a to-taste line, an unknown unit and a missing metric render as written in %s mode', (mode) => {
+      const range: Ingredient = { id: 'a', original: '2-3 cups flour', quantity: 2, quantityMax: 3, unit: 'cup', name: 'flour', scalable: true };
+      const taste: Ingredient = { id: 'b', original: 'salt to taste', quantity: null, unit: '', name: 'salt', scalable: false };
+      const unknown: Ingredient = { id: 'c', original: '1 bunch parsley', quantity: 1, unit: 'bunch' as Ingredient['unit'], name: 'parsley', scalable: true };
+      const noMetric: Ingredient = { id: 'd', original: '2 cups rice', quantity: 2, unit: 'cup', name: 'rice', scalable: true };
+      setup(draft(['Mix'], { ingredients: [range, taste, unknown, noMetric] }), { mode });
+      const lines = quantityTexts();
+      expect(lines).toHaveLength(4);
+      expect(lines[0]).toBe('2–3 cups flour');
+      expect(lines[1]).toBe('salt to taste');
+      expect(lines[2]).toBe('1 bunch parsley');
+      expect(lines[3]).toBe('2 cups rice');
+      for (const line of lines) expect(line).not.toMatch(/NaN|undefined|null|Infinity/);
+      expect(el().textContent).not.toMatch(/NaN|undefined|Infinity/);
+    });
+
+    it('NFR2.2: the same recipe in the same mode gives the same text twice, and a step with no temperature is unchanged', () => {
+      const steps = ['Stir well and rest', 'Bake at 180 C'];
+      const render = (mode: UnitMode) => {
+        setup(draft(steps), { mode });
+        const qty = quantityTexts();
+        showInstructions();
+        const result = { qty, steps: stepTexts() };
+        fixture.destroy();
+        return result;
+      };
+      for (const mode of modes) {
+        const first = render(mode);
+        expect(render(mode)).toEqual(first);
+        expect(first.steps[0]).toBe('Stir well and rest');
+      }
+      // Changing away and back also lands on the same text.
+      setup(draft(steps), { mode: 'imperial' });
+      const imperial = quantityTexts();
+      fixture.componentRef.setInput('mode', 'metric');
+      fixture.detectChanges();
+      fixture.componentRef.setInput('mode', 'imperial');
+      fixture.detectChanges();
+      expect(quantityTexts()).toEqual(imperial);
     });
   });
 

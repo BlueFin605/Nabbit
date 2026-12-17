@@ -1,12 +1,22 @@
-export type { VolumeUnit, WeightUnit, Unit, MetricAmount, Ingredient, OriginalSize, Recipe, RecipeDraft, StepGroup, StepNode, DraftConfidence } from './types';
+export type { VolumeUnit, WeightUnit, Unit, UnitMode, ConvertedAmount, MetricAmount, Ingredient, OriginalSize, Recipe, RecipeDraft, StepGroup, StepNode, DraftConfidence } from './types';
 export { UNIT_ALIASES, ML_PER, G_PER, normaliseUnit } from './units';
 export { newId } from './id';
 export { parseIngredient } from './parse-ingredient';
-export { toMetric, roundMetric, convertTemperatures, fToC } from './metric';
+export {
+  toMetric,
+  roundMetric,
+  convertTemperatures,
+  fToC,
+  toImperial,
+  isLiquidUnit,
+  convertStepTemperatures,
+} from './convert';
 export {
   scaleIngredient,
   scaleRecipeIngredients,
   formatQuantity,
+  listItemName,
+  sameStoredQuantity,
   isScaleAnchor,
   factorFromTarget,
   anchorAmount,

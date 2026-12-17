@@ -13,7 +13,14 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import type { UnitMode } from '@nabbit/recipe-core';
 import { Auth } from '../auth/auth';
+import { UnitsPreference, unitModeLabel } from '../units/units-preference';
+
+/** The three modes in menu order. */
+const UNIT_CHOICES: readonly { mode: UnitMode; label: string }[] = (['metric', 'imperial', 'original'] as const).map(
+  (mode) => ({ mode, label: unitModeLabel(mode) }),
+);
 
 /** First letter (uppercased) of the display name, else the email, else '?'. */
 export function avatarInitial(user: { displayName?: string; email?: string } | null): string {
@@ -75,6 +82,9 @@ let nextAvatarMenuId = 0;
       box-sizing: border-box; display: flex; align-items: center; width: 100%; min-height: 48px; padding: 0 16px;
       color: inherit; font: inherit; text-decoration: none; cursor: pointer;
     }
+    button.menu-item { border: 0; background: none; text-align: start; }
+    .menu-item.has-submenu { justify-content: space-between; gap: 12px; }
+    .menu-item .check { display: inline-block; width: 1.25em; flex: none; }
     .menu-item:hover { background: rgb(128 128 128 / 0.15); }
     .menu-item:focus-visible { outline: 3px solid #1b1b1f; outline-offset: -5px; box-shadow: inset 0 0 0 2px #fff; }
     .signout:hover { background: rgb(128 128 128 / 0.15); }
@@ -96,14 +106,53 @@ let nextAvatarMenuId = 0;
     </button>
     @if (open()) {
       <div class="popover">
-        <div class="who">
-          <div class="name">{{ auth.user()?.displayName }}</div>
-          <div class="email">{{ auth.user()?.email }}</div>
-        </div>
-        <div role="menu" [id]="menuId" [attr.aria-labelledby]="triggerId">
-          <a role="menuitem" class="menu-item help-link" routerLink="/help">Help</a>
-          <button #signOutItem type="button" role="menuitem" class="signout" (click)="onSignOut()">Sign out</button>
-        </div>
+        @if (view() === 'top') {
+          <div class="who">
+            <div class="name">{{ auth.user()?.displayName }}</div>
+            <div class="email">{{ auth.user()?.email }}</div>
+          </div>
+          <div role="menu" [id]="menuId" [attr.aria-labelledby]="triggerId">
+            <button
+              #unitsRow
+              type="button"
+              role="menuitem"
+              class="menu-item has-submenu units-row"
+              aria-haspopup="menu"
+              [attr.aria-expanded]="false"
+              [attr.aria-label]="'Units, ' + modeLabel()"
+              (click)="openUnits()"
+            >
+              <span>Units: {{ modeLabel() }}</span>
+              <span aria-hidden="true">&rsaquo;</span>
+            </button>
+            <a role="menuitem" class="menu-item help-link" routerLink="/help">Help</a>
+            <button #signOutItem type="button" role="menuitem" class="signout" (click)="onSignOut()">Sign out</button>
+          </div>
+        } @else {
+          <div role="menu" [id]="menuId" aria-label="Units">
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item back-row"
+              aria-label="Back to account menu"
+              (click)="closeUnits()"
+            >
+              <span aria-hidden="true">&lsaquo; Units</span>
+            </button>
+            @for (choice of choices; track choice.mode) {
+              <button
+                type="button"
+                role="menuitemradio"
+                class="menu-item unit-radio"
+                [attr.aria-checked]="mode() === choice.mode"
+                (click)="pick(choice.mode)"
+              >
+                <span class="check" aria-hidden="true">{{ mode() === choice.mode ? '✓' : '' }}</span>
+                <span>{{ choice.label }}</span>
+              </button>
+            }
+          </div>
+        }
       </div>
     }
   `,
@@ -124,12 +173,20 @@ export class AvatarMenu {
   readonly closeRequested = input<unknown>();
   readonly signOut = output<void>();
 
+  private readonly units = inject(UnitsPreference);
+  protected readonly mode = this.units.mode;
+  protected readonly modeLabel = computed(() => unitModeLabel(this.units.mode()));
+  protected readonly choices = UNIT_CHOICES;
+
   protected readonly open = signal(false);
+  /** Which level of the popover is showing. Always `top` while closed. */
+  protected readonly view = signal<'top' | 'units'>('top');
   protected readonly initial = computed(() => avatarInitial(this.auth.user()));
   protected readonly colour = computed(() => avatarColour(this.auth.user()?.userId ?? ''));
 
   private readonly trigger = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
   private readonly signOutItem = viewChild<ElementRef<HTMLButtonElement>>('signOutItem');
+  private readonly unitsRow = viewChild<ElementRef<HTMLButtonElement>>('unitsRow');
 
   constructor() {
     let first = true;
@@ -140,6 +197,7 @@ export class AvatarMenu {
         return;
       }
       this.open.set(false);
+      this.view.set('top');
     });
 
     // Listen for outside clicks only while the popover is open.
@@ -165,16 +223,49 @@ export class AvatarMenu {
   private close(returnFocus: boolean): void {
     const wasOpen = this.open();
     this.open.set(false);
+    this.view.set('top');
     if (wasOpen && returnFocus) this.trigger().nativeElement.focus();
+  }
+
+  /** Shows the Units submenu and focuses the checked radio once it is rendered. */
+  protected openUnits(): void {
+    this.view.set('units');
+    afterNextRender(
+      () => {
+        const radios = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+        (radios.find((r) => r.getAttribute('aria-checked') === 'true') ?? radios[0])?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  /** Returns to the top level and focuses the Units row once it is rendered. */
+  protected closeUnits(): void {
+    this.view.set('top');
+    afterNextRender(() => this.unitsRow()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  /** Sets the mode. The submenu stays open and focus stays on the chosen row. */
+  protected pick(mode: UnitMode): void {
+    this.units.setMode(mode);
   }
 
   protected onKeydown(event: KeyboardEvent): void {
     if (!this.open()) return;
     if (event.key === 'Escape') {
       event.stopPropagation();
-      this.close(true);
+      if (this.view() === 'units') this.closeUnits();
+      else this.close(true);
+    } else if (event.key === 'ArrowLeft' && this.view() === 'units') {
+      event.preventDefault();
+      this.closeUnits();
+    } else if (event.key === 'ArrowRight' && this.view() === 'top' && document.activeElement === this.unitsRow()?.nativeElement) {
+      event.preventDefault();
+      this.openUnits();
     } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-      const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+      const items = Array.from(
+        this.host.nativeElement.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]'),
+      );
       if (!items.length) return;
       event.preventDefault();
       const current = items.indexOf(document.activeElement as HTMLElement);

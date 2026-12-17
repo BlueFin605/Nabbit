@@ -1,4 +1,7 @@
-import { expect, test, PANCAKES } from '../fixtures/api';
+import { expect, test, PANCAKES, useMetricUnits } from '../fixtures/api';
+
+// The app default is As written; these journeys pin metric text, so they start in Metric.
+test.beforeEach(({ page }) => useMetricUnits(page));
 
 test.describe('journey 1: paste import', () => {
   test('empty state -> paste text -> as-written preview with heuristic banner -> save -> metric recipe view', async ({ page, api }) => {

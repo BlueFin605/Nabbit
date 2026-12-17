@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
-import { formatQuantity, type Ingredient } from '@nabbit/recipe-core';
+import { formatQuantity, listItemName, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { ListSummary, NewListItem } from '../../core/api/api.types';
 import { DEFAULT_LIST_NAME, LAST_LIST_KEY, ListTarget } from '../lists/list-target';
@@ -14,25 +14,13 @@ export { LAST_LIST_KEY, DEFAULT_LIST_NAME };
 export interface AddToListData {
   /** Already scaled to the servings shown in the recipe view. */
   ingredients: Ingredient[];
-  mode: 'metric' | 'original';
+  mode: UnitMode;
 }
 
 export interface AddToListResult {
   listId: string;
   listName: string;
   count: number;
-}
-
-/**
- * The list item name for an ingredient: the bare name, plus the scaled quantity text in a suffix
- * only when there is one, e.g. "flour (480 ml)". Category is left to the server's item memory.
- * Quantity text comes from recipe-core's formatQuantity with the name blanked, so scaling and
- * unit formatting are not reimplemented here.
- */
-export function listItemName(i: Ingredient, mode: 'metric' | 'original'): string {
-  const raw = i.quantity === null ? '' : formatQuantity({ ...i, name: '', scalable: true }, mode).trim();
-  const qty = raw === 'a pinch of' ? 'a pinch' : raw;
-  return qty ? `${i.name} (${qty})` : i.name;
 }
 
 /** Pick a list and tick the (scaled) ingredients to add; one batch POST on confirm. */
