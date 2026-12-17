@@ -25,7 +25,7 @@ The round avatar at the top right opens a menu with your name, **Help** and **Si
 
 ![The import preview with Save, Edit and Discard](images/import-preview.png)
 
-Recipes are stored in metric (grams, millilitres, degrees Celsius). While previewing you still see the amounts as they were written in the source.
+While previewing you see the amounts as they were written in the source. A saved recipe is shown in the units you choose (Metric, Imperial or As written); see [Scaling recipes](04-scaling-recipes.md).
 
 ## Next steps
 

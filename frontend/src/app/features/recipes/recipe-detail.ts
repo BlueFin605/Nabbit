@@ -7,6 +7,7 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   signal,
   untracked,
   type OnInit,
@@ -17,7 +18,6 @@ import { map, switchMap, type Subscription } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatButtonModule } from '@angular/material/button';
-import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import {
   anchorAmount,
@@ -25,11 +25,13 @@ import {
   formatQuantity,
   isScaleAnchor,
   isStepGroup,
+  listItemName,
   scaleIngredient,
   type FoundDuration,
   type Ingredient,
   type StepNode,
   type Unit,
+  type UnitMode,
 } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { Recipe, RecipeInput } from '../../core/api/api.types';
@@ -38,20 +40,19 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { CONFLICT_MESSAGE, isVersionConflict } from './recipe-editor';
 import { imageUrl } from '../../core/api/image-url';
 import { RecipeDeleter } from './recipe-deleter';
-import { AddToListDialog, listItemName, type AddToListData, type AddToListResult } from './add-to-list-dialog';
+import { AddToListDialog, type AddToListData, type AddToListResult } from './add-to-list-dialog';
 import { ListTarget } from '../lists/list-target';
 import { RestoreSizeDialog, type RestoreSizeData } from './restore-size-dialog';
+import { RecipeUnitsButton } from './recipe-units-button';
 import { RecipeView } from './recipe-view';
 import { StepTimerChip } from './step-timer-chip';
 import type { RecipeTab } from './tab-memory';
 import { TimerService } from '../../core/timers/timer.service';
+import { UnitsPreference } from '../../core/units/units-preference';
 import { anchorFactor, formatFactor, roundHalf, unitsInFamily } from './scale-state';
 
-export const UNIT_MODE_KEY = 'nabbit.unitMode';
 export const MIN_SERVINGS = 1;
 export const MAX_SERVINGS = 99;
-
-type Mode = 'metric' | 'original';
 
 /** A step deep link (C4) after validation: the tab and step it names, either of which may be absent. */
 interface DeepLink {
@@ -91,22 +92,15 @@ interface WakeLockSentinelLike {
 }
 type WakeLockNav = Navigator & { wakeLock?: { request(type: 'screen'): Promise<WakeLockSentinelLike> } };
 
-function readMode(): Mode {
-  try {
-    return localStorage.getItem(UNIT_MODE_KEY) === 'original' ? 'original' : 'metric';
-  } catch {
-    return 'metric';
-  }
-}
-
-/** Single recipe view: scaled ingredients, steps, unit toggle and keep-awake. Scaling is client-side only. */
+/** Single recipe view: scaled ingredients, steps, units button and keep-awake. Scaling is client-side only. */
 @Component({
   selector: 'app-recipe-detail',
-  imports: [RecipeView, StepTimerChip, RouterLink, MatButtonModule, MatButtonToggleModule, MatSlideToggleModule],
+  imports: [RecipeView, RecipeUnitsButton, StepTimerChip, RouterLink, MatButtonModule, MatSlideToggleModule],
   styleUrl: './recipe-detail.scss',
   template: `
     @switch (load().status) {
       @case ('loading') {
+        <div class="controls"><app-recipe-units-button /></div>
         <p aria-busy="true">Loading…</p>
       }
       @case ('notFound') {
@@ -188,10 +182,7 @@ function readMode(): Mode {
               <button mat-stroked-button type="button" class="reset-scale" (click)="resetScale()">Reset</button>
             }
 
-            <mat-button-toggle-group aria-label="Units" [value]="mode()" (change)="setMode($event.value)">
-              <mat-button-toggle value="metric">Metric</mat-button-toggle>
-              <mat-button-toggle value="original">Original</mat-button-toggle>
-            </mat-button-toggle-group>
+            <app-recipe-units-button />
 
             @if (wakeSupported) {
               <mat-slide-toggle class="wake" [checked]="awake()" (change)="toggleAwake($event.checked)">
@@ -279,9 +270,17 @@ export class RecipeDetail implements OnInit {
   protected readonly min = MIN_SERVINGS;
   protected readonly max = MAX_SERVINGS;
   protected readonly load = signal<Load>({ status: 'loading' });
-  protected readonly mode = signal<Mode>(readMode());
-  /** Ingredient ids added to the list since servings or units last changed. */
-  protected readonly added = signal<ReadonlySet<string>>(new Set());
+  private readonly units = inject(UnitsPreference);
+  /** The shared units display mode (the avatar menu and the Units button both set it). */
+  protected readonly mode = this.units.mode;
+  /**
+   * Ingredient ids added to the list since servings or units last changed. Starts empty again on every
+   * mode change, so a Metric, Imperial, Metric round trip never brings the marks back.
+   */
+  protected readonly added = linkedSignal<UnitMode, ReadonlySet<string>>({
+    source: this.mode,
+    computation: () => new Set<string>(),
+  });
   private readonly adding = new Set<string>();
   /** The ONE scale factor (1 = stored recipe); both the stepper and the ingredient amount box set it. */
   private readonly factor = signal(1);
@@ -683,16 +682,6 @@ export class RecipeDetail implements OnInit {
     this.scaleError.set(null);
     this.factor.set(res.factor);
     this.added.set(new Set());
-  }
-
-  protected setMode(mode: Mode): void {
-    this.mode.set(mode);
-    this.added.set(new Set());
-    try {
-      localStorage.setItem(UNIT_MODE_KEY, mode);
-    } catch {
-      /* storage unavailable: keep the choice for this visit only */
-    }
   }
 
   protected async toggleAwake(on: boolean): Promise<void> {

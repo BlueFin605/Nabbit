@@ -2,9 +2,22 @@
 
 Open a recipe and use **Scale by** to change its size. Scaling is only a view until you choose to save it, so you can experiment freely.
 
-## Metric by default
+## Metric, Imperial or As written
 
-Nabbit stores recipes in metric: grams, millilitres and degrees Celsius, including temperatures written inside steps. Cups, ounces and Fahrenheit are converted when the recipe is imported. Anything Nabbit does not recognise is left exactly as written rather than guessed at. Open an ingredient to see its original wording.
+Nabbit can show a recipe in three ways:
+
+- **As written** (the default) shows amounts and temperatures the way the source wrote them.
+- **Metric** shows grams, millilitres and degrees Celsius.
+- **Imperial** shows cups, ounces, pounds and degrees Fahrenheit.
+
+Choose with **Units** in the avatar menu, or with the **Units** button on the recipe screen. Both change the same setting, which is remembered on this device. It only changes how the recipe is shown: the saved recipe keeps what was imported, and nothing is sent anywhere.
+
+- Only the temperatures inside the steps change, such as 180 C becoming 355°F. An amount written in a step (for example "add 2 cups of stock") is never converted or scaled.
+- A timer that is already running keeps the step text it started with.
+- Scaling works the same in every mode: the recipe is scaled first, then shown in the mode you chose.
+- Items you add to a shopping list use the mode you are in when you add them. Items already on a list are never changed.
+- The import preview always shows the amounts and temperatures as they were in the source. Once saved, the recipe follows your choice.
+- Anything Nabbit does not recognise (a range, "to taste", an unusual unit) is left exactly as written rather than guessed at. Open an ingredient to see its original wording.
 
 ## Scale by servings
 
@@ -28,7 +41,7 @@ Scaling by an ingredient works within one kind of unit (weight to weight, volume
 
 To undo, choose **Restore original size**. It shows each ingredient's current and original amount and warns that any edits made since will be lost.
 
-Very small amounts can round to zero in metric (for example a gram scaled down to a quarter), so check the tiniest ingredients after scaling down a lot.
+Very small amounts can round to zero in any mode (for example a gram scaled down to a quarter), so check the tiniest ingredients after scaling down a lot.
 
 ## Scaled ingredients go to your list
 

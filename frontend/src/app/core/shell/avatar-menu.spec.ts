@@ -1,7 +1,9 @@
+import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Auth, type AuthUser } from '../auth/auth';
+import { UNITS_STORAGE, UnitsPreference } from '../units/units-preference';
 import { AvatarMenu, avatarColour, avatarInitial } from './avatar-menu';
 
 describe('avatarInitial', () => {
@@ -74,11 +76,26 @@ describe('AvatarMenu', () => {
   const user = signal<AuthUser | null>({ userId: 'u1', email: 'dev@example.com', displayName: 'Local Dev User' });
   let fixture: ComponentFixture<Host>;
   let host: Host;
+  let store: Map<string, string>;
   const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
   const btn = () => el().querySelector<HTMLButtonElement>('button.avatar-btn')!;
   const menu = () => el().querySelector<HTMLElement>('[role="menu"]');
   const popover = () => el().querySelector<HTMLElement>('.popover');
-  const item = () => el().querySelector<HTMLButtonElement>('button[role="menuitem"]');
+  const item = () => el().querySelector<HTMLButtonElement>('button.signout');
+  const unitsRow = () => el().querySelector<HTMLButtonElement>('.units-row');
+  const radios = () => Array.from(el().querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+  const back = () => el().querySelector<HTMLButtonElement>('.back-row');
+  const checked = () => radios().filter((r) => r.getAttribute('aria-checked') === 'true');
+  const press = (k: string) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+    (document.activeElement as HTMLElement).dispatchEvent(e);
+    return e;
+  };
+  async function openUnits() {
+    await open();
+    unitsRow()!.click();
+    await settle();
+  }
 
   async function settle() {
     fixture.detectChanges();
@@ -92,7 +109,18 @@ describe('AvatarMenu', () => {
 
   beforeEach(async () => {
     user.set({ userId: 'u1', email: 'dev@example.com', displayName: 'Local Dev User' });
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Auth, useValue: { user } }] });
+    store = new Map<string, string>();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: Auth, useValue: { user } },
+        {
+          provide: UNITS_STORAGE,
+          useValue: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+        },
+        { provide: LiveAnnouncer, useValue: { announce: jest.fn().mockResolvedValue(undefined) } },
+      ],
+    });
     fixture = TestBed.createComponent(Host);
     host = fixture.componentInstance;
     document.body.appendChild(el());
@@ -122,7 +150,7 @@ describe('AvatarMenu', () => {
     expect(popover()!.textContent).toContain('Local Dev User');
     expect(popover()!.textContent).toContain('dev@example.com');
     expect(menu()!.textContent).not.toContain('dev@example.com');
-    expect(menu()!.querySelectorAll('[role="menuitem"]').length).toBe(2);
+    expect(menu()!.querySelectorAll('[role="menuitem"]').length).toBe(3);
     expect(menu()!.querySelector('a[role="menuitem"]')!.getAttribute('href')).toBe('/help');
     expect(menu()!.getAttribute('aria-labelledby')).toBe(btn().id);
     expect(btn().getAttribute('aria-controls')).toBe(menu()!.id);
@@ -159,13 +187,15 @@ describe('AvatarMenu', () => {
     expect(key('ArrowUp').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(help);
     key('ArrowUp');
+    expect(document.activeElement).toBe(unitsRow());
+    key('ArrowUp');
     expect(document.activeElement).toBe(item());
     key('ArrowDown');
-    expect(document.activeElement).toBe(help);
+    expect(document.activeElement).toBe(unitsRow());
     key('End');
     expect(document.activeElement).toBe(item());
     key('Home');
-    expect(document.activeElement).toBe(help);
+    expect(document.activeElement).toBe(unitsRow());
     expect(menu()).not.toBeNull();
   });
 
@@ -251,5 +281,188 @@ describe('AvatarMenu', () => {
     await open();
     expect(popover()!.textContent).toContain(longName);
     expect(popover()!.textContent).toContain(longEmail);
+  });
+
+  describe('Units submenu', () => {
+    it('orders the top-level rows Units, Help, Sign out', async () => {
+      await open();
+      const rows = Array.from(menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+      expect(rows.length).toBe(3);
+      expect(rows[0]).toBe(unitsRow());
+      expect(rows[1].textContent).toContain('Help');
+      expect(rows[2]).toBe(item());
+    });
+
+    it('gives the Units row its roles, text and accessible name', async () => {
+      await open();
+      const row = unitsRow()!;
+      expect(row.getAttribute('role')).toBe('menuitem');
+      expect(row.getAttribute('aria-haspopup')).toBe('menu');
+      expect(row.getAttribute('aria-expanded')).toBe('false');
+      expect(row.textContent).toContain('Units: As written');
+      expect(row.getAttribute('aria-label')).toBe('Units, As written');
+    });
+
+    it('opens on click and focuses the checked radio', async () => {
+      await openUnits();
+      expect(radios().map((r) => r.textContent.replace('✓', '').trim())).toEqual(['Metric', 'Imperial', 'As written']);
+      expect(document.activeElement).toBe(checked()[0]);
+    });
+
+    it('shows Back then three radios in a menu labelled Units, without name and email', async () => {
+      await openUnits();
+      expect(menu()!.getAttribute('aria-label')).toBe('Units');
+      expect(menu()!.hasAttribute('aria-labelledby')).toBe(false);
+      expect(popover()!.querySelector('.who')).toBeNull();
+      expect(popover()!.textContent).not.toContain('dev@example.com');
+      expect(back()!.getAttribute('aria-label')).toBe('Back to account menu');
+      expect(back()!.textContent).toContain('Units');
+      expect(radios().length).toBe(3);
+      expect(menu()!.querySelector('.signout')).toBeNull();
+      expect(menu()!.firstElementChild).toBe(back());
+    });
+
+    it('keeps aria-controls pointing at an existing element in both views', async () => {
+      await open();
+      expect(document.getElementById(btn().getAttribute('aria-controls')!)).toBe(menu());
+      unitsRow()!.click();
+      await settle();
+      const target = document.getElementById(btn().getAttribute('aria-controls')!);
+      expect(target).not.toBeNull();
+      expect(target).toBe(menu());
+    });
+
+    it('flags exactly one radio as checked, with a visible check mark', async () => {
+      await openUnits();
+      expect(checked().length).toBe(1);
+      expect(checked()[0].textContent).toContain('✓');
+      expect(radios().filter((r) => r.textContent.includes('✓')).length).toBe(1);
+    });
+
+    it('opens from the Units row with Enter, Space and ArrowRight', async () => {
+      for (const k of ['Enter', ' ', 'ArrowRight']) {
+        await open();
+        unitsRow()!.focus();
+        if (k === 'ArrowRight') {
+          expect(press(k).defaultPrevented).toBe(true);
+        } else {
+          unitsRow()!.click(); // a button turns Enter and Space into a click
+        }
+        await settle();
+        expect(menu()!.getAttribute('aria-label')).toBe('Units');
+        expect(document.activeElement).toBe(checked()[0]);
+        btn().click();
+        await settle();
+      }
+    });
+
+    it('does not open the submenu on ArrowRight from another row', async () => {
+      await open();
+      press('ArrowRight');
+      await settle();
+      expect(unitsRow()).not.toBeNull();
+    });
+
+    it('chooses a mode, stays open on the submenu, moves the check and keeps focus on the row', async () => {
+      await openUnits();
+      const imperial = radios()[1];
+      imperial.focus();
+      imperial.click();
+      await settle();
+      expect(TestBed.inject(UnitsPreference).mode()).toBe('imperial');
+      expect(store.get('nabbit.unitMode')).toBe('imperial');
+      expect(menu()!.getAttribute('aria-label')).toBe('Units');
+      expect(checked()).toEqual([radios()[1]]);
+      expect(document.activeElement).toBe(radios()[1]);
+    });
+
+    it('shows a mode set elsewhere on the Units row', async () => {
+      TestBed.inject(UnitsPreference).setMode('metric');
+      await open();
+      expect(unitsRow()!.textContent).toContain('Units: Metric');
+      expect(unitsRow()!.getAttribute('aria-label')).toBe('Units, Metric');
+    });
+
+    it('moves with arrows, Home and End within the submenu, radios included, wrapping', async () => {
+      await openUnits();
+      expect(document.activeElement).toBe(radios()[2]);
+      press('ArrowDown');
+      expect(document.activeElement).toBe(back());
+      press('ArrowUp');
+      expect(document.activeElement).toBe(radios()[2]);
+      press('Home');
+      expect(document.activeElement).toBe(back());
+      press('End');
+      expect(document.activeElement).toBe(radios()[2]);
+      press('ArrowUp');
+      expect(document.activeElement).toBe(radios()[1]);
+    });
+
+    it('returns to the top level on ArrowLeft and focuses the Units row', async () => {
+      await openUnits();
+      press('ArrowLeft');
+      await settle();
+      expect(unitsRow()).not.toBeNull();
+      expect(document.activeElement).toBe(unitsRow());
+    });
+
+    it('returns to the top level on Back and focuses the Units row', async () => {
+      await openUnits();
+      back()!.click();
+      await settle();
+      expect(radios().length).toBe(0);
+      expect(popover()!.querySelector('.who')).not.toBeNull();
+      expect(document.activeElement).toBe(unitsRow());
+    });
+
+    it('returns on the first Esc and closes with focus on the avatar button on the second', async () => {
+      await openUnits();
+      press('Escape');
+      await settle();
+      expect(menu()).not.toBeNull();
+      expect(radios().length).toBe(0);
+      expect(document.activeElement).toBe(unitsRow());
+      press('Escape');
+      await settle();
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(btn());
+    });
+
+    it('closes on Tab from the submenu and starts at the top level next time', async () => {
+      await openUnits();
+      press('Tab');
+      await settle();
+      expect(menu()).toBeNull();
+      await open();
+      expect(unitsRow()).not.toBeNull();
+      expect(radios().length).toBe(0);
+    });
+
+    it('closes on an outside click from the submenu and resets to the top level', async () => {
+      await openUnits();
+      el().querySelector<HTMLButtonElement>('#outside')!.click();
+      await settle();
+      expect(menu()).toBeNull();
+      await open();
+      expect(unitsRow()).not.toBeNull();
+    });
+
+    it('resets to the top level when closeRequested changes while the submenu is open', async () => {
+      await openUnits();
+      host.nav.set(5);
+      await settle();
+      expect(menu()).toBeNull();
+      await open();
+      expect(unitsRow()).not.toBeNull();
+      expect(radios().length).toBe(0);
+    });
+
+    it('resets to the top level when the avatar button closes the popover', async () => {
+      await openUnits();
+      btn().click();
+      await settle();
+      await open();
+      expect(unitsRow()).not.toBeNull();
+    });
   });
 });

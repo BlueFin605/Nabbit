@@ -1,6 +1,6 @@
-import { toMetric } from './metric';
+import { isLiquidUnit, toImperial, toMetric } from './convert';
 import { G_PER, ML_PER } from './units';
-import type { Ingredient, MetricAmount, Unit } from './types';
+import type { Ingredient, MetricAmount, Unit, UnitMode } from './types';
 
 /** Returns a scaled copy. Non-scalable ingredients are returned unchanged. Metric is recomputed from the scaled quantity. */
 export function scaleIngredient(i: Ingredient, factor: number): Ingredient {
@@ -111,13 +111,62 @@ function formatMetric(i: Ingredient): string | undefined {
   return join(amount, i.name);
 }
 
-/** Display text for an ingredient line in the chosen measurement mode. */
-export function formatQuantity(i: Ingredient, mode: 'original' | 'metric'): string {
+/**
+ * Imperial text for an ingredient, or undefined when the line is shown as written instead: not scalable,
+ * no or zero quantity, a range, a unit with no volume or weight factor, no derived metric amount, or a
+ * derived metric amount of zero. The amount is computed exactly from the stored quantity and written unit
+ * (no intermediate metric rounding), so 14 oz reads 14 oz.
+ */
+function formatImperial(i: Ingredient): string | undefined {
+  if (!i.scalable || !i.quantity || i.quantityMax !== undefined || !i.metric || i.metric.quantity === 0) return undefined;
+  const volume = Object.hasOwn(ML_PER, i.unit);
+  if (!volume && !Object.hasOwn(G_PER, i.unit)) return undefined;
+  const amount = i.quantity * (volume ? ML_PER[i.unit as keyof typeof ML_PER] : G_PER[i.unit as keyof typeof G_PER]);
+  const converted = toImperial(amount, volume ? 'volume' : 'weight', isLiquidUnit(i.unit));
+  return converted ? join(converted.text, i.name) : undefined;
+}
+
+/** Display text for an ingredient line in the chosen measurement mode (an unrecognised mode acts as original). */
+export function formatQuantity(i: Ingredient, mode: UnitMode): string {
   if (!i.scalable && i.original) return i.original;
   if (mode === 'metric') {
     const text = formatMetric(i);
+    if (text !== undefined) return text;
+  } else if (mode === 'imperial') {
+    const text = formatImperial(i);
     if (text !== undefined) return text;
   }
   return formatOriginal(i);
 }
 
+/**
+ * The list item name for an ingredient: the bare name, plus the quantity text in a suffix only when there
+ * is one, e.g. "flour (480 ml)". Metric and original treat the ingredient as scalable; imperial shows a
+ * non-scalable ingredient as written.
+ */
+export function listItemName(i: Ingredient, mode: UnitMode): string {
+  const raw =
+    i.quantity === null
+      ? ''
+      : formatQuantity({ ...i, name: '', scalable: mode === 'imperial' ? i.scalable : true }, mode).trim();
+  const qty = raw === 'a pinch of' ? 'a pinch' : raw;
+  return qty ? `${i.name} (${qty})` : i.name;
+}
+
+const SAME_TOLERANCE = 1e-9;
+const sameNumber = (a: number | undefined, b: number | undefined): boolean => {
+  if (a === undefined || b === undefined) return a === b;
+  return Math.abs(a - b) <= SAME_TOLERANCE * Math.max(1, Math.abs(a), Math.abs(b));
+};
+
+/**
+ * True when two ingredients hold the same stored amount: equal unit, and quantity and quantityMax both
+ * absent or equal within float noise. Compares stored values, never displayed text.
+ */
+export function sameStoredQuantity(a: Ingredient, b: Ingredient): boolean {
+  return (
+    a.unit === b.unit &&
+    sameNumber(a.quantity ?? undefined, b.quantity ?? undefined) &&
+    sameNumber(a.quantityMax, b.quantityMax)
+  );
+}

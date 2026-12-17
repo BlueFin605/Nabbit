@@ -1,9 +1,9 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { of, throwError } from 'rxjs';
-import { scaleRecipeIngredients, type Ingredient } from '@nabbit/recipe-core';
+import { formatQuantity, listItemName, scaleRecipeIngredients, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
-import { AddToListDialog, LAST_LIST_KEY, listItemName, type AddToListData } from './add-to-list-dialog';
+import { AddToListDialog, LAST_LIST_KEY, type AddToListData } from './add-to-list-dialog';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -22,19 +22,6 @@ const summaries = [
   { id: 'l2', name: 'Party', itemCount: 0, version: 1, updatedAt: 'x' },
 ];
 
-describe('listItemName', () => {
-  it('suffixes the quantity text and omits it when empty', () => {
-    expect(listItemName(flour, 'metric')).toBe('flour (480 ml)');
-    expect(listItemName(flour, 'original')).toBe('flour (2 cups)');
-    expect(listItemName(salt, 'metric')).toBe('salt');
-  });
-
-  it('uses scaled amounts', () => {
-    const [six] = scaleRecipeIngredients([flour], 4, 6);
-    expect(listItemName(six, 'metric')).toBe('flour (720 ml)');
-  });
-});
-
 describe('AddToListDialog', () => {
   let fixture: ComponentFixture<AddToListDialog>;
   let addItems: jest.Mock;
@@ -46,10 +33,10 @@ describe('AddToListDialog', () => {
   };
   const boxes = () => Array.from(el().querySelectorAll<HTMLInputElement>('.row input[type="checkbox"]'));
 
-  async function setup(addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 })) {
+  async function setup(addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 }), mode: UnitMode = 'metric') {
     addItems = jest.fn(addImpl);
     close = jest.fn();
-    const data: AddToListData = { ingredients: scaleRecipeIngredients([flour, salt, eggs], 4, 6), mode: 'metric' };
+    const data: AddToListData = { ingredients: scaleRecipeIngredients([flour, salt, eggs], 4, 6), mode };
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiClient, useValue: { listLists: () => of(summaries), createList: jest.fn(), addItems } },
@@ -104,5 +91,35 @@ describe('AddToListDialog', () => {
     expect(close).not.toHaveBeenCalled();
     expect(el().querySelector('[role="alert"]')?.textContent).toContain("Couldn't add");
     expect(el().querySelector<HTMLButtonElement>('.confirm')?.disabled).toBe(false);
+  });
+
+  describe.each<UnitMode>(['metric', 'imperial', 'original'])('in %s mode', (mode) => {
+    const scaled = scaleRecipeIngredients([flour, salt, eggs], 4, 6);
+    const labels = () => Array.from(el().querySelectorAll('.row')).map((r) => r.textContent?.replace(/\s+/g, ' ').trim());
+
+    it('labels each row with the formatted quantity', async () => {
+      await setup(undefined, mode);
+      expect(labels()).toEqual(scaled.map((i) => formatQuantity(i, mode)));
+    });
+
+    it('posts the recipe-core item names for the ticked rows', async () => {
+      await setup(undefined, mode);
+      boxes()[1].click();
+      await settle();
+      el().querySelector<HTMLElement>('.confirm')?.click();
+      await settle();
+      expect(addItems).toHaveBeenCalledWith('l1', scaled.map((i) => ({ name: listItemName(i, mode) })));
+    });
+  });
+
+  it('names the flour differently in Imperial than in Metric, and only ever adds new items', async () => {
+    await setup(undefined, 'imperial');
+    el().querySelector<HTMLElement>('.confirm')?.click();
+    await settle();
+    const [, items] = addItems.mock.calls[0] as [string, { name: string }[]];
+    expect(items[0].name).not.toBe('flour (720 ml)');
+    expect(items[0].name.startsWith('flour (')).toBe(true);
+    // the dialog only calls addItems: nothing existing is rewritten or deleted
+    expect(addItems).toHaveBeenCalledTimes(1);
   });
 });

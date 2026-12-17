@@ -8,6 +8,7 @@ import type { Ingredient, StepNode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { ImportErrorCode, ImportResult, Recipe, RecipeInput } from '../../core/api/api.types';
 import { TAB_MEMORY_STORAGE } from '../recipes/tab-memory';
+import { UNITS_KEY, UnitsPreference } from '../../core/units/units-preference';
 import { IMPORT_ERROR_MESSAGES, Import, NEEDS_TEXT_GENERIC_MESSAGE, NEEDS_TEXT_YOUTUBE_MESSAGE, RERUN_NOT_RECIPE_MESSAGE, RERUN_NO_TRANSCRIPT_MESSAGE, STALE_RESULT_MESSAGE, canonicalInstagramUrl, canonicalYoutubeUrl, firstUrl, isInstagramUrl, isYoutubeUrl, mergeDrafts, toImportRequest } from './import';
 
 const ing = (): Ingredient => ({
@@ -161,7 +162,7 @@ describe('Import', () => {
     }
   });
 
-  it('shows the preview with metric ingredients and the original on expand', async () => {
+  it('shows the preview and the original photo on expand', async () => {
     await setup({}, () => of(result({}, 'https://example.com/p.jpg')));
     type('x');
     await tapImport();
@@ -176,6 +177,29 @@ describe('Import', () => {
     expect(q('.photo-note')?.textContent).toContain('Photo found, will be saved');
     expect(q('.show-options')).toBeNull();
     expect(q('.banner')).toBeNull();
+  });
+
+  it('shows the source units in the preview whatever the shared units mode is', async () => {
+    const view = () => q('app-recipe-view .ingredients')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    await setup({}, () => of(result({ recipe: { title: 'Pancakes', servings: 4, ingredients: [ing()], steps: ['Heat to 350°F'], tags: [] } })));
+    try {
+      const units = TestBed.inject(UnitsPreference);
+      type('x');
+      await tapImport();
+      expect(view()).toContain('1 cup flour');
+      for (const mode of ['metric', 'imperial'] as const) {
+        units.setMode(mode);
+        fixture.detectChanges();
+        expect(view()).toContain('1 cup flour');
+        expect(view()).not.toContain('240 ml');
+      }
+      q<HTMLElement>('app-recipe-view [role="tab"]:nth-child(2)')?.click();
+      fixture.detectChanges();
+      expect(q('app-recipe-view ol.steps')?.textContent).toContain('350°F');
+      expect(q('app-recipe-view ol.steps')?.textContent).not.toContain('°C');
+    } finally {
+      localStorage.removeItem(UNITS_KEY);
+    }
   });
 
   it('shows the heuristic banner', async () => {

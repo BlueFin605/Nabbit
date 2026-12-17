@@ -1,4 +1,7 @@
-import { expect, test } from '../fixtures/api';
+import { expect, test, useMetricUnits } from '../fixtures/api';
+
+// The app default is As written; the saved-recipe assertions pin metric text, so these journeys start in Metric.
+test.beforeEach(({ page }) => useMetricUnits(page));
 
 // Needs the stack's fixture hook: the backend runs with NABBIT_E2E_FIXTURE_FETCH=1 so the importer's
 // resolver/transport serve https://nabbit-fixtures.test/* from e2e/fixtures/site (backend/src/e2e-fixture-fetch.ts).

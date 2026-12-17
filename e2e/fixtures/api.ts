@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test as base, expect, request, type APIRequestContext } from '@playwright/test';
+import { test as base, expect, request, type APIRequestContext, type Page } from '@playwright/test';
 import { ports } from '../scripts/ports.mjs';
 
 /** Must match MOCK_USER.userId in frontend/src/app/core/auth/auth.ts (the disableAuth dev user). */
@@ -81,6 +81,21 @@ export class Api {
     const lists = await this.json<{ id: string }[]>(await this.ctx.get('/lists'));
     for (const l of lists) expect((await this.ctx.delete(`/lists/${l.id}`)).ok()).toBeTruthy();
   }
+}
+
+/**
+ * Pin the units display to Metric for specs written against metric text. The app default is As written, so this
+ * runs before every page load and sets `nabbit.unitMode` to `metric` ONLY when the key is absent: a mode a spec
+ * chose through the UI is kept across a reload.
+ */
+export async function useMetricUnits(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    try {
+      if (localStorage.getItem('nabbit.unitMode') === null) localStorage.setItem('nabbit.unitMode', 'metric');
+    } catch {
+      /* storage blocked: the app keeps the mode in memory */
+    }
+  });
 }
 
 export const test = base.extend<{ api: Api }>({
