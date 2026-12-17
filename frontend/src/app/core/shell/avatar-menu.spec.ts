@@ -376,7 +376,7 @@ describe('AvatarMenu', () => {
       expect(document.activeElement).toBe(radios()[1]);
     });
 
-    it('shows a mode set elsewhere on the Units row, and a stored mode at startup', async () => {
+    it('shows a mode set elsewhere on the Units row', async () => {
       TestBed.inject(UnitsPreference).setMode('metric');
       await open();
       expect(unitsRow()!.textContent).toContain('Units: Metric');

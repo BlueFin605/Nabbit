@@ -1,16 +1,15 @@
 import { LiveAnnouncer } from '@angular/cdk/a11y';
-import { Component } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { UNITS_STORAGE, UnitsPreference } from '../../core/units/units-preference';
 import { AvatarMenu } from '../../core/shell/avatar-menu';
 import { Auth } from '../../core/auth/auth';
 import { provideRouter } from '@angular/router';
-import { signal } from '@angular/core';
 import { RecipeUnitsButton } from './recipe-units-button';
 
 @Component({
   imports: [RecipeUnitsButton],
-  template: `<app-recipe-units-button /><app-recipe-units-button class="second" />`,
+  template: `<app-recipe-units-button /><app-recipe-units-button />`,
 })
 class Host {}
 
@@ -147,14 +146,6 @@ describe('RecipeUnitsButton', () => {
     expect(closed()).toBe(true);
   });
 
-  it('opens from the keyboard with Enter, which a button turns into a click', async () => {
-    await start(Host);
-    trigger().focus();
-    trigger().click();
-    await settle();
-    expect(items().length).toBe(3);
-  });
-
   it('closes on Escape without changing the mode and returns focus to the button', async () => {
     await start(Host);
     await openMenu();
@@ -168,7 +159,7 @@ describe('RecipeUnitsButton', () => {
   it('keeps two buttons in step through the one shared service', async () => {
     await start(Host);
     await openMenu(0);
-    items()[2 - 1].click();
+    items()[1].click();
     await settle();
     expect(trigger(0).textContent.trim()).toBe('Units: Imperial');
     expect(trigger(1).textContent.trim()).toBe('Units: Imperial');

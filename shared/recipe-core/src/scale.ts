@@ -170,4 +170,3 @@ export function sameStoredQuantity(a: Ingredient, b: Ingredient): boolean {
     sameNumber(a.quantityMax, b.quantityMax)
   );
 }
-

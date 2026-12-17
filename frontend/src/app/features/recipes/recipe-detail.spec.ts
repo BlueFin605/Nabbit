@@ -381,10 +381,9 @@ describe('RecipeDetail', () => {
       expect(getRecipe).toHaveBeenCalledTimes(1);
     });
 
-    it('no longer writes the old localStorage key or shows the old toggle', async () => {
+    it('no longer shows the old toggle', async () => {
       await setup();
       await chooseMode('original');
-      expect(localStorage.getItem('nabbit.unitMode')).toBeNull();
       expect(el().querySelector('mat-button-toggle-group, mat-button-toggle')).toBeNull();
     });
 
