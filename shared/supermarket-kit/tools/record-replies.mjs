@@ -1,6 +1,6 @@
 // Hand-run recording script (not part of the package source, not run by the build, the tests or CI).
 //
-// Dean runs this on his own machine to record one real reply as a test fixture. It makes ONE request, scrubs
+// The owner runs this on their own machine to record one real reply as a test fixture. It makes ONE request, scrubs
 // secrets and personal details to fixed placeholders, and saves test/fixtures/<call>.json.
 //
 //   node tools/record-replies.mjs <request-file.json> <call-name> [--add-known-ids]

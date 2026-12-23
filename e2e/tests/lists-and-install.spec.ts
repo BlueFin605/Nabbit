@@ -1,4 +1,4 @@
-import { expect, test, useMetricUnits } from '../fixtures/api';
+import { expect, seedIngredient, test, useMetricUnits } from '../fixtures/api';
 
 // The app default is As written; the list item names pin metric text, so these journeys start in Metric.
 test.beforeEach(({ page }) => useMetricUnits(page));
@@ -48,6 +48,33 @@ test.describe('journey 4: add to list, check, delete, undo', () => {
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect(page.locator('button.item', { hasText: 'milk 240 ml' })).toBeVisible();
     await expect(items).toHaveCount(3);
+  });
+});
+
+test.describe('journey 4b: a recipe that names an ingredient twice', () => {
+  test('butter 200 g and butter 50 g end up as butter 250 g; butter in another unit is kept as its own row (Metric)', async ({ page, api }) => {
+    const recipe = await api.seedCustom({
+      title: 'Shortbread',
+      servings: 4,
+      tags: [],
+      steps: ['Cream the butter.'],
+      ingredients: [
+        seedIngredient('b1', 'butter', 200, 'g'),
+        seedIngredient('b2', 'butter', 50, 'g'),
+        seedIngredient('b3', 'butter', 2, 'tbsp'),
+      ],
+    });
+    await page.goto(`/recipes/${recipe.id}`);
+    await page.getByRole('button', { name: 'Add to list' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Add 3 items' }).click();
+    await page.getByRole('button', { name: 'View list' }).click();
+    await expect(page).toHaveURL(/\/lists$/);
+
+    const labels = page.locator('button.item .label');
+    await expect(labels).toHaveCount(2);
+    // Metric is pinned for this file, so the 2 tbsp is listed as its metric amount, 30 ml.
+    await expect(labels).toContainText(['butter 250 g', 'butter 30 ml']);
   });
 });
 

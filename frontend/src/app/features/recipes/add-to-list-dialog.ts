@@ -5,12 +5,14 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
 import {
+  addTogether,
   canAddTogether,
   findDuplicate,
   formatQuantity,
   G_PER,
   isLiquidUnit,
   itemDisplayText,
+  itemKey,
   listItemName,
   ML_PER,
   parseQuantity,
@@ -69,6 +71,35 @@ export function listItemFor(i: Ingredient, mode: UnitMode): NewListItem {
   const unit = amount.unit === '' ? undefined : parseUnit(amount.unit);
   if (i.quantityMax !== undefined || !quantity.ok || (unit !== undefined && !unit.ok)) return { name: listItemName(i, mode) };
   return { name: i.name, quantity: quantity.value, ...(unit?.ok ? { unit: unit.value } : {}) };
+}
+
+/**
+ * Folds items that share a name (ignoring case and spacing) so none is lost: the server adds nothing for a
+ * name already on the list unless the item says what to do, and that includes an item added earlier in the
+ * same batch. A repeat with the same unit (or a repeat with no amount of a bare name) is added into the first
+ * one; any other repeat stays its own row, marked `separate` so the server keeps it.
+ */
+export function combineSameNames(items: readonly NewListItem[]): NewListItem[] {
+  const out: NewListItem[] = [];
+  const firstByKey = new Map<string, number>();
+  for (const item of items) {
+    const key = itemKey(item.name);
+    const at = firstByKey.get(key);
+    if (at === undefined) {
+      firstByKey.set(key, out.length);
+      out.push({ ...item });
+      continue;
+    }
+    const first = out[at];
+    if (first.quantity === undefined && item.quantity === undefined) continue; // same bare name: nothing to lose
+    const sum = addTogether(first, item);
+    if (sum.ok) {
+      out[at] = { ...first, quantity: sum.value };
+      continue;
+    }
+    out.push({ ...item, onDuplicate: 'separate' });
+  }
+  return out;
 }
 
 /** Pick a list and tick the (scaled) ingredients to add; one batch POST on confirm. */
@@ -182,9 +213,11 @@ export class AddToListDialog implements OnInit {
   protected confirm(): void {
     const listId = this.listId();
     if (!listId || !this.canConfirm()) return;
-    const items: NewListItem[] = this.rows()
-      .filter((r) => r.ticked)
-      .map((r) => r.item);
+    const items: NewListItem[] = combineSameNames(
+      this.rows()
+        .filter((r) => r.ticked)
+        .map((r) => r.item),
+    );
     this.saving.set(true);
     this.error.set(null);
     const fail = () => {

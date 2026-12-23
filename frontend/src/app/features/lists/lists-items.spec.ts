@@ -213,14 +213,82 @@ describe('Lists: amounts, tags, duplicates, marks, slot', () => {
       expect(chips()[1].getAttribute('aria-pressed')).toBe('false');
     });
 
-    it('says no items have the tag when the chosen tag is no longer on any item', async () => {
-      await setup({ items: [mk('a', 'Flour', { tags: ['Baking'] })] });
+    it('resets the filter and shows the whole list when the chosen tag is no longer on any item', async () => {
+      await setup({ items: [mk('a', 'Flour', { tags: ['Baking'] }), mk('b', 'Eggs')] });
+      chips()[0].click();
+      fixture.detectChanges();
+      expect(labels()).toEqual(['Flour']);
+      results.set(ItemFormDialog, form({ quantity: null, unit: null, tags: [] }));
+      editButton('Flour').click();
+      fixture.detectChanges();
+      expect(chips()).toHaveLength(0);
+      expect(labels()).toEqual(expect.arrayContaining(['Flour', 'Eggs']));
+      expect(labels()).toHaveLength(2);
+    });
+
+    it('does not bring the filter back when the tag is used again later', async () => {
+      await setup({ items: [mk('a', 'Flour', { tags: ['Baking'] }), mk('b', 'Eggs')] });
       chips()[0].click();
       fixture.detectChanges();
       results.set(ItemFormDialog, form({ quantity: null, unit: null, tags: [] }));
       editButton('Flour').click();
       fixture.detectChanges();
-      expect(el().querySelector('[data-testid="no-tag-match"]')?.textContent).toContain('No items have that tag');
+      results.set(ItemFormDialog, form({ name: 'Eggs', quantity: null, unit: null, tags: ['Baking'] }));
+      editButton('Eggs').click();
+      fixture.detectChanges();
+      expect(chips()[0].getAttribute('aria-pressed')).toBe('false');
+      expect(labels()).toHaveLength(2);
+    });
+
+    it('keeps the filter while the tag is still in use', async () => {
+      await setup();
+      chips()[0].click();
+      fixture.detectChanges();
+      results.set(ItemFormDialog, form({ tags: ['Baking'] })); // drops "party", keeps the chosen "Baking"
+      editButton('Flour').click();
+      fixture.detectChanges();
+      expect(chips().map((c) => c.textContent?.trim())).toEqual(['✓ Baking', 'PARTY']);
+      expect(chips()[0].getAttribute('aria-pressed')).toBe('true');
+      expect(labels()).toEqual(['Flour 480 ml']);
+    });
+
+    it('resets the filter when a new list is created', async () => {
+      // A tag of the same name on the new list must not carry the old list's filter over.
+      const created: ShoppingList = { id: 'L2', name: 'Party', items: [mk('p', 'Cups', { tags: ['Baking'] }), mk('q', 'Plates')], version: 1, updatedAt: '' };
+      await setup({ api: { createList: jest.fn(() => of(created)) } });
+      chips()[0].click();
+      fixture.detectChanges();
+      el().querySelector<HTMLButtonElement>('button.new')!.click();
+      fixture.detectChanges();
+      const name = el().querySelector<HTMLInputElement>('input.name-input')!;
+      name.value = 'Party';
+      name.dispatchEvent(new Event('input'));
+      el().querySelector<HTMLButtonElement>('button.save-name')!.click();
+      fixture.detectChanges();
+      expect(api['createList']).toHaveBeenCalledWith('Party');
+      expect(labels()).toEqual(expect.arrayContaining(['Cups', 'Plates']));
+      expect(chips()[0].getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('resets the filter when another list is opened', async () => {
+      const party: ShoppingList = { id: 'L2', name: 'Party', items: [mk('p', 'Cups', { tags: ['Baking'] }), mk('q', 'Plates')], version: 1, updatedAt: '' };
+      await setup({
+        api: {
+          listLists: jest.fn(() =>
+            of([
+              { id: 'L1', name: 'Shopping', itemCount: 4, version: 1, updatedAt: '' },
+              { id: 'L2', name: 'Party', itemCount: 2, version: 1, updatedAt: '' },
+            ]),
+          ),
+          getList: jest.fn((id: string) => of(id === 'L2' ? party : list(START))),
+        },
+      });
+      chips()[0].click();
+      fixture.detectChanges();
+      el().querySelectorAll<HTMLButtonElement>('button.pick')[1].click();
+      fixture.detectChanges();
+      expect(labels()).toEqual(expect.arrayContaining(['Cups', 'Plates']));
+      expect(chips()[0].getAttribute('aria-pressed')).toBe('false');
     });
   });
 

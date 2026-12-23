@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal, viewChild, type ElementRef, type OnInit } from '@angular/core';
+import { Component, computed, inject, linkedSignal, signal, viewChild, type ElementRef, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -204,9 +204,6 @@ const sameTags = (a: string[] | undefined, b: string[]): boolean => {
           <p class="state empty" data-testid="empty-list">No items yet</p>
         }
         <app-tag-filter [tags]="tagsInUse()" [selected]="tagFilter()" (selectedChange)="tagFilter.set($event)" />
-        @if (tagFilter() && groups().length === 0) {
-          <p class="state no-tag-match" data-testid="no-tag-match" role="status">No items have that tag</p>
-        }
         @for (g of groups(); track g.category) {
           <section class="aisle-group">
             <h2 class="aisle">{{ g.category }}</h2>
@@ -269,8 +266,6 @@ export class Lists implements OnInit {
   protected readonly nameMode = signal<'new' | 'rename' | null>(null);
   protected readonly nameDraft = signal('');
 
-  /** The tag chosen on the filter chips; screen-only, never saved. */
-  protected readonly tagFilter = signal<string | null>(null);
   /** Item ids left off the latest send to each supermarket, as the server worked them out. Never stored on an item. */
   protected readonly notSent = signal<NotSent>({});
 
@@ -279,6 +274,18 @@ export class Lists implements OnInit {
     const seen = new Map<string, string>();
     for (const i of this.list()?.items ?? []) for (const t of i.tags ?? []) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
     return [...seen.values()];
+  });
+  /**
+   * The tag chosen on the filter chips; screen-only, never saved. It resets to none when another list is shown
+   * (switched to or newly created) and as soon as no item on the list carries it, so it can never hide the list.
+   */
+  protected readonly tagFilter = linkedSignal<{ listId: string | null; tags: string[] }, string | null>({
+    source: () => ({ listId: this.list()?.id ?? null, tags: this.tagsInUse() }),
+    computation: (src, prev) => {
+      const chosen = prev?.value?.toLowerCase();
+      if (!prev || !chosen || prev.source.listId !== src.listId) return null;
+      return src.tags.find((t) => t.toLowerCase() === chosen) ?? null;
+    },
   });
   protected readonly uncheckedCount = computed(() => (this.list()?.items ?? []).filter((i) => !i.checked).length);
 

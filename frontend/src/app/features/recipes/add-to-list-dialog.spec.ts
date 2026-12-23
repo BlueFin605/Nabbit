@@ -4,7 +4,7 @@ import { of, throwError } from 'rxjs';
 import { formatQuantity, listItemName, scaleRecipeIngredients, type Ingredient, type ListItem, type UnitMode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import { DuplicateAskDialog } from '../lists/duplicate-ask-dialog';
-import { AddToListDialog, LAST_LIST_KEY, listItemFor, type AddToListData } from './add-to-list-dialog';
+import { AddToListDialog, combineSameNames, LAST_LIST_KEY, listItemFor, type AddToListData } from './add-to-list-dialog';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -68,6 +68,48 @@ describe('listItemFor (BR1.5)', () => {
   });
 });
 
+describe('combineSameNames', () => {
+  it('adds amounts together for the same name and unit, ignoring case and spacing', () => {
+    expect(
+      combineSameNames([
+        { name: 'butter', quantity: 200, unit: 'g' },
+        { name: 'flour', quantity: 2, unit: 'cup' },
+        { name: ' Butter ', quantity: 50, unit: 'g' },
+      ]),
+    ).toEqual([
+      { name: 'butter', quantity: 250, unit: 'g' },
+      { name: 'flour', quantity: 2, unit: 'cup' },
+    ]);
+  });
+
+  it('keeps a same-name item with another unit as its own row, marked separate so the server keeps it', () => {
+    expect(
+      combineSameNames([
+        { name: 'butter', quantity: 200, unit: 'g' },
+        { name: 'butter', quantity: 2, unit: 'tbsp' },
+      ]),
+    ).toEqual([
+      { name: 'butter', quantity: 200, unit: 'g' },
+      { name: 'butter', quantity: 2, unit: 'tbsp', onDuplicate: 'separate' },
+    ]);
+  });
+
+  it('keeps one row for a repeated name with no amount, and keeps an amount next to a bare repeat', () => {
+    expect(combineSameNames([{ name: 'salt' }, { name: 'salt' }])).toEqual([{ name: 'salt' }]);
+    expect(combineSameNames([{ name: 'salt' }, { name: 'salt', quantity: 1, unit: 'tsp' }])).toEqual([
+      { name: 'salt' },
+      { name: 'salt', quantity: 1, unit: 'tsp', onDuplicate: 'separate' },
+    ]);
+  });
+
+  it('keeps a separate row when the sum would pass the list limit', () => {
+    expect(combineSameNames([{ name: 'rice', quantity: 99999 }, { name: 'rice', quantity: 2 }])).toEqual([
+      { name: 'rice', quantity: 99999 },
+      { name: 'rice', quantity: 2, onDuplicate: 'separate' },
+    ]);
+  });
+});
+
 describe('AddToListDialog', () => {
   const openCall = () => dialogOpen.mock.calls[0] as [unknown, { data: { matches: unknown[] } }];
   let fixture: ComponentFixture<AddToListDialog>;
@@ -83,13 +125,17 @@ describe('AddToListDialog', () => {
   };
   const boxes = () => Array.from(el().querySelectorAll<HTMLInputElement>('.row input[type="checkbox"]'));
 
-  async function setup(addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 }), mode: UnitMode = 'metric') {
+  async function setup(
+    addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 }),
+    mode: UnitMode = 'metric',
+    ingredients: Ingredient[] = scaleRecipeIngredients([flour, salt, eggs], 4, 6),
+  ) {
     addItems = jest.fn(addImpl);
     close = jest.fn();
     listItems = [];
     askAnswer = undefined;
     dialogOpen = jest.fn(() => ({ afterClosed: () => of(askAnswer) }));
-    const data: AddToListData = { ingredients: scaleRecipeIngredients([flour, salt, eggs], 4, 6), mode };
+    const data: AddToListData = { ingredients, mode };
     TestBed.configureTestingModule({
       providers: [
         {
@@ -186,6 +232,48 @@ describe('AddToListDialog', () => {
     expect(addItems).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
     expect(el().querySelector<HTMLButtonElement>('.confirm')?.disabled).toBe(false);
+  });
+
+  describe('a recipe that names an ingredient twice', () => {
+    const butter = (id: string, quantity: number, unit: 'g' | 'tbsp'): Ingredient => ({
+      id,
+      quantity,
+      unit,
+      name: 'butter',
+      scalable: true,
+      ...(unit === 'g' ? { metric: { quantity, unit: 'g' as const } } : {}),
+    });
+
+    it('adds the two amounts together when the units match', async () => {
+      await setup(undefined, 'metric', [butter('b1', 200, 'g'), butter('b2', 50, 'g')]);
+      el().querySelector<HTMLElement>('.confirm')?.click();
+      await settle();
+      expect(dialogOpen).not.toHaveBeenCalled();
+      expect(addItems).toHaveBeenCalledWith('l1', [{ name: 'butter', quantity: 250, unit: 'g' }]);
+      expect(close).toHaveBeenCalledWith({ listId: 'l1', listName: 'Shopping', count: 1 });
+    });
+
+    it('sends the second as a separate row when the units differ, so neither is dropped', async () => {
+      await setup(undefined, 'original', [butter('b1', 200, 'g'), butter('b2', 2, 'tbsp')]);
+      el().querySelector<HTMLElement>('.confirm')?.click();
+      await settle();
+      expect(addItems).toHaveBeenCalledWith('l1', [
+        { name: 'butter', quantity: 200, unit: 'g' },
+        { name: 'butter', quantity: 2, unit: 'tbsp', onDuplicate: 'separate' },
+      ]);
+    });
+
+    it('asks once about the combined amount when the list already has the name', async () => {
+      await setup(undefined, 'metric', [butter('b1', 200, 'g'), butter('b2', 50, 'g')]);
+      listItems = [{ id: 'x', name: 'Butter', category: 'Dairy', checked: false, quantity: 100, unit: 'g' }];
+      askAnswer = { 0: 'add-together' };
+      el().querySelector<HTMLElement>('.confirm')?.click();
+      await settle();
+      expect(openCall()[1].data.matches).toEqual([
+        { key: 0, name: 'butter', existing: 'Butter 100 g', incoming: 'butter 250 g', canAddTogether: true },
+      ]);
+      expect(addItems).toHaveBeenCalledWith('l1', [{ name: 'butter', quantity: 250, unit: 'g', onDuplicate: 'add-together' }]);
+    });
   });
 
   it('does not ask when nothing matches', async () => {
