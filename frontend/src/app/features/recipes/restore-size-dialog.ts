@@ -1,14 +1,14 @@
 import { Component, inject } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
-import { formatQuantity, type Ingredient } from '@nabbit/recipe-core';
+import { formatQuantity, sameStoredQuantity, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 
 export interface RestoreSizeData {
   currentServings: number;
   originalServings: number;
   current: Ingredient[];
   original: Ingredient[];
-  mode: 'metric' | 'original';
+  mode: UnitMode;
   /** True when the default scaling ingredient is not in the original and will be cleared. */
   clearsScaleBy?: boolean;
 }
@@ -31,7 +31,7 @@ export interface SizeComparison {
 }
 
 /** Compares the current ingredients with the first-size backup by ingredient id. */
-export function compareSizes(current: Ingredient[], original: Ingredient[], mode: 'metric' | 'original'): SizeComparison {
+export function compareSizes(current: Ingredient[], original: Ingredient[], mode: UnitMode): SizeComparison {
   const now = new Map(current.map((i) => [i.id, i]));
   const then = new Set(original.map((i) => i.id));
   const rows: CompareRow[] = [];
@@ -42,9 +42,14 @@ export function compareSizes(current: Ingredient[], original: Ingredient[], mode
       removedSince.push(o);
       continue;
     }
-    const cur = formatQuantity(c, mode);
-    const orig = formatQuantity(o, mode);
-    rows.push({ id: o.id, name: o.name, current: cur, original: orig, changed: cur !== orig });
+    // Changed means the stored amount differs, never that the shown text differs: two amounts can read alike.
+    rows.push({
+      id: o.id,
+      name: o.name,
+      current: formatQuantity(c, mode),
+      original: formatQuantity(o, mode),
+      changed: !sameStoredQuantity(c, o),
+    });
   }
   return { rows, addedSince: current.filter((i) => !then.has(i.id)), removedSince };
 }

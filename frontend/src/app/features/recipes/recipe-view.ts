@@ -2,11 +2,12 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, input, model, output, type TemplateRef } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import {
-  convertTemperatures,
+  convertStepTemperatures,
   formatQuantity,
   mapSteps,
   type StepGroup,
   type StepNode,
+  type UnitMode,
 } from '@nabbit/recipe-core';
 import type { RecipeInput } from '../../core/api/api.types';
 import { IngredientsPanel, InstructionsPanel, RecipeTabs } from './recipe-tabs';
@@ -22,14 +23,14 @@ export type RecipeViewModel = Pick<RecipeInput, 'title' | 'ingredients' | 'steps
  */
 export interface StepEndContext {
   $implicit: number[];
-  /** The step text exactly as shown (temperatures converted in Metric mode). */
+  /** The step text exactly as shown (temperatures converted in Metric and Imperial mode, untouched in As written). */
   stepText: string;
   recipeId: string | null;
 }
 
 /**
  * Presentational recipe content: photo, title, Ingredients / Instructions tabs, tags and source.
- * No API or router. Ingredients are shown as given (the caller scales them). Scale controls and other
+ * No API or router. Ingredients are shown as given (the caller scales them), in the chosen unit mode. Scale controls and other
  * interactive extras are projected into the `[controls]` slot by the caller, above the tab bar.
  */
 @Component({
@@ -132,7 +133,8 @@ export class RecipeView {
   readonly imageUrl = input<string>();
   /** Hides the shopping-list buttons (and shows tags). Default true. */
   readonly readOnly = input(true);
-  readonly mode = input<'metric' | 'original'>('metric');
+  /** How amounts and step temperatures are shown. Defaults to as written. */
+  readonly mode = input<UnitMode>('original');
   /** Ingredient ids to show as already added to the list. */
   readonly added = input<ReadonlySet<string>>(new Set());
   readonly addOne = output<string>();
@@ -159,7 +161,8 @@ export class RecipeView {
   );
   protected readonly steps = computed((): StepNode[] => {
     const steps = this.recipe().steps;
-    return this.mode() === 'metric' ? mapSteps(steps, convertTemperatures) : steps;
+    const mode = this.mode();
+    return mode === 'original' ? steps : mapSteps(steps, (text) => convertStepTemperatures(text, mode));
   });
 
   protected isString(n: StepNode): n is string {

@@ -1,10 +1,10 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { of, throwError } from 'rxjs';
-import { scaleRecipeIngredients, type Ingredient, type ListItem } from '@nabbit/recipe-core';
+import { formatQuantity, listItemName, scaleRecipeIngredients, type Ingredient, type ListItem, type UnitMode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import { DuplicateAskDialog } from '../lists/duplicate-ask-dialog';
-import { AddToListDialog, LAST_LIST_KEY, listItemFor, listItemName, type AddToListData } from './add-to-list-dialog';
+import { AddToListDialog, LAST_LIST_KEY, listItemFor, type AddToListData } from './add-to-list-dialog';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -56,6 +56,13 @@ describe('listItemFor (BR1.5)', () => {
     expect(listItemFor(odd, 'original')).toEqual({ name: 'eggs (2 furlong)' });
   });
 
+  it('puts the imperial amount in the fields in Imperial mode, and the written amount when it cannot convert', () => {
+    expect(listItemFor(flour, 'imperial')).toEqual({ name: 'flour', quantity: 2, unit: 'cup' });
+    const grams: Ingredient = { ...flour, quantity: 454, unit: 'g', metric: { quantity: 454, unit: 'g' } };
+    expect(listItemFor(grams, 'imperial')).toEqual({ name: 'flour', quantity: 1, unit: 'lb' });
+    expect(listItemFor(eggs, 'imperial')).toEqual({ name: 'eggs', quantity: 2 });
+  });
+
   it('keeps the amount in the name when the quantity is outside the list limits', () => {
     expect(listItemFor({ ...eggs, quantity: 200000 }, 'original').quantity).toBeUndefined();
   });
@@ -76,13 +83,13 @@ describe('AddToListDialog', () => {
   };
   const boxes = () => Array.from(el().querySelectorAll<HTMLInputElement>('.row input[type="checkbox"]'));
 
-  async function setup(addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 })) {
+  async function setup(addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 }), mode: UnitMode = 'metric') {
     addItems = jest.fn(addImpl);
     close = jest.fn();
     listItems = [];
     askAnswer = undefined;
     dialogOpen = jest.fn(() => ({ afterClosed: () => of(askAnswer) }));
-    const data: AddToListData = { ingredients: scaleRecipeIngredients([flour, salt, eggs], 4, 6), mode: 'metric' };
+    const data: AddToListData = { ingredients: scaleRecipeIngredients([flour, salt, eggs], 4, 6), mode };
     TestBed.configureTestingModule({
       providers: [
         {
@@ -196,5 +203,34 @@ describe('AddToListDialog', () => {
     expect(close).not.toHaveBeenCalled();
     expect(el().querySelector('[role="alert"]')?.textContent).toContain("Couldn't add");
     expect(el().querySelector<HTMLButtonElement>('.confirm')?.disabled).toBe(false);
+  });
+
+  describe.each<UnitMode>(['metric', 'imperial', 'original'])('in %s mode', (mode) => {
+    const scaled = scaleRecipeIngredients([flour, salt, eggs], 4, 6);
+    const labels = () => Array.from(el().querySelectorAll('.row')).map((r) => r.textContent?.replace(/\s+/g, ' ').trim());
+
+    it('labels each row with the formatted quantity', async () => {
+      await setup(undefined, mode);
+      expect(labels()).toEqual(scaled.map((i) => formatQuantity(i, mode)));
+    });
+
+    it('posts the bare names with the amount for the mode in its own fields for the ticked rows', async () => {
+      await setup(undefined, mode);
+      boxes()[1].click();
+      await settle();
+      el().querySelector<HTMLElement>('.confirm')?.click();
+      await settle();
+      expect(addItems).toHaveBeenCalledWith('l1', scaled.map((i) => listItemFor(i, mode)));
+    });
+  });
+
+  it('gives the flour an imperial amount in Imperial rather than the metric one, and only ever adds new items', async () => {
+    await setup(undefined, 'imperial');
+    el().querySelector<HTMLElement>('.confirm')?.click();
+    await settle();
+    const [, items] = addItems.mock.calls[0] as [string, { name: string; quantity?: number; unit?: string }[]];
+    expect(items[0]).toEqual({ name: 'flour', quantity: 3, unit: 'cup' });
+    // the dialog only calls addItems: nothing existing is rewritten or deleted
+    expect(addItems).toHaveBeenCalledTimes(1);
   });
 });

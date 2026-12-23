@@ -34,7 +34,7 @@ With Nabbit [installed on Android](02-installing-the-app.md), share a link or te
 
 ## The preview
 
-- The preview shows amounts as written in the source, so you can check what was read. Saved recipes open in metric.
+- The preview shows amounts as written in the source, so you can check what was read. Saved recipes open in the units you chose (As written until you pick Metric or Imperial).
 - For web pages, Nabbit finds candidate photos. They are not loaded from the other site until you tap **Show photo options**. You can pick another one, upload your own or remove it. The chosen photo is saved with the recipe.
 - **Edit** opens the editor for ingredients, steps, tags and servings; **Back to preview** returns.
 - **Discard** leaves without saving, and asks first if you changed something.

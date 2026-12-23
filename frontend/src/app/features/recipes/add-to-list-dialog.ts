@@ -8,10 +8,16 @@ import {
   canAddTogether,
   findDuplicate,
   formatQuantity,
+  G_PER,
+  isLiquidUnit,
   itemDisplayText,
+  listItemName,
+  ML_PER,
   parseQuantity,
   parseUnit,
+  toImperial,
   type Ingredient,
+  type UnitMode,
 } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { ListSummary, NewListItem } from '../../core/api/api.types';
@@ -23,7 +29,7 @@ export { LAST_LIST_KEY, DEFAULT_LIST_NAME };
 export interface AddToListData {
   /** Already scaled to the servings shown in the recipe view. */
   ingredients: Ingredient[];
-  mode: 'metric' | 'original';
+  mode: UnitMode;
 }
 
 export interface AddToListResult {
@@ -33,26 +39,32 @@ export interface AddToListResult {
 }
 
 /**
- * The list item name for an ingredient when its amount cannot go in its own fields: the bare name, plus the
- * scaled quantity text in a suffix only when there is one, e.g. "flour (480 ml)". Quantity text comes from
- * recipe-core's formatQuantity with the name blanked, so scaling and unit formatting are not reimplemented here.
+ * The amount an ingredient is shown with in a unit mode, as a number and a unit ('' for unitless). It follows
+ * formatQuantity: Metric uses the derived metric amount, Imperial converts the stored amount to one imperial
+ * unit when formatQuantity would, and anything else (and every fallback) is the amount as written.
  */
-export function listItemName(i: Ingredient, mode: 'metric' | 'original'): string {
-  const raw = i.quantity === null ? '' : formatQuantity({ ...i, name: '', scalable: true }, mode).trim();
-  const qty = raw === 'a pinch of' ? 'a pinch' : raw;
-  return qty ? `${i.name} (${qty})` : i.name;
+function amountFor(i: Ingredient & { quantity: number }, mode: UnitMode): { quantity: number; unit: string } {
+  if (mode === 'metric' && i.metric !== undefined) return { quantity: i.metric.quantity, unit: i.metric.unit };
+  if (mode === 'imperial' && i.scalable && i.quantity && i.quantityMax === undefined && i.metric && i.metric.quantity !== 0) {
+    const volume = Object.hasOwn(ML_PER, i.unit);
+    if (volume || Object.hasOwn(G_PER, i.unit)) {
+      const base = i.quantity * (volume ? ML_PER[i.unit as keyof typeof ML_PER] : G_PER[i.unit as keyof typeof G_PER]);
+      const converted = toImperial(base, volume ? 'volume' : 'weight', isLiquidUnit(i.unit));
+      if (converted) return { quantity: converted.value, unit: converted.unit };
+    }
+  }
+  return { quantity: i.quantity, unit: i.unit };
 }
 
 /**
- * The list item for an ingredient: named for the ingredient alone, with the (scaled) quantity and unit in their own
- * fields. When the amount cannot be held that way (a range, a unit the list does not know, a quantity outside the
- * list's limits) no quantity or unit is set and the amount stays in the name, so nothing is lost.
- * Category is left to the server's item memory.
+ * The list item for an ingredient: named for the ingredient alone, with the (scaled) quantity and unit for the
+ * unit mode in force in their own fields. When the amount cannot be held that way (a range, a unit the list does
+ * not know, a quantity outside the list's limits) no quantity or unit is set and recipe-core's listItemName keeps
+ * the amount in the name, so nothing is lost. Category is left to the server's item memory.
  */
-export function listItemFor(i: Ingredient, mode: 'metric' | 'original'): NewListItem {
+export function listItemFor(i: Ingredient, mode: UnitMode): NewListItem {
   if (i.quantity === null) return { name: i.name };
-  const useMetric = mode === 'metric' && i.metric !== undefined;
-  const amount = useMetric ? { quantity: i.metric!.quantity, unit: i.metric!.unit as string } : { quantity: i.quantity, unit: i.unit as string };
+  const amount = amountFor({ ...i, quantity: i.quantity }, mode);
   const quantity = parseQuantity(Number(amount.quantity.toFixed(3)));
   const unit = amount.unit === '' ? undefined : parseUnit(amount.unit);
   if (i.quantityMax !== undefined || !quantity.ok || (unit !== undefined && !unit.ok)) return { name: listItemName(i, mode) };

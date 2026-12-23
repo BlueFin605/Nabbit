@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, viewChild, type OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { countSteps, flattenSteps, isStepGroup, type StepNode } from '@nabbit/recipe-core';
+import { countSteps, flattenSteps, isStepGroup, type StepNode, type UnitMode } from '@nabbit/recipe-core';
 import { RecipeEditor } from '../recipes/recipe-editor';
 import { RecipeView } from '../recipes/recipe-view';
 import { ImportActionBar, type ImportMode } from './import-action-bar';
@@ -329,7 +329,7 @@ export function mergeDrafts(base: RecipeDraft, extra: RecipeDraft): RecipeDraft 
             }
           }
           <!-- 'original': amounts and temperatures as parsed from the source, so the "check the quantities" banners check what was read -->
-          <app-recipe-view [recipe]="d.recipe" [imageUrl]="previewSrc()" [readOnly]="true" [mode]="'original'" [resetKey]="d" />
+          <app-recipe-view [recipe]="d.recipe" [imageUrl]="previewSrc()" [readOnly]="true" [mode]="previewMode" [resetKey]="d" />
           @if (saveError(); as e) {
             <p class="error" role="alert">{{ e }}</p>
           }
@@ -385,6 +385,8 @@ export class Import implements OnInit {
   protected readonly editorDirty = computed(() => this.edited() || (this.editor()?.dirty() ?? false));
 
   protected readonly mode = signal<ImportMode>('preview');
+  /** The preview always shows the source's own units, whatever the shared units mode is. */
+  protected readonly previewMode: UnitMode = 'original';
   /** True once edits made in the editor were carried back into the draft (the editor is gone in preview). */
   private readonly edited = signal(false);
   /** Whether the found photo is shown (third-party image only loads after an explicit tap). */

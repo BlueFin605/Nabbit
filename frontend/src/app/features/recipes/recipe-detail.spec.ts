@@ -1,3 +1,4 @@
+import type * as RecipeCore from '@nabbit/recipe-core';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -7,15 +8,24 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Subject, of, throwError } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import type { Ingredient } from '@nabbit/recipe-core';
+import { formatQuantity, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { Recipe } from '../../core/api/api.types';
 import { ListTarget } from '../lists/list-target';
-import { RecipeDetail, UNIT_MODE_KEY } from './recipe-detail';
+import { listItemFor } from './add-to-list-dialog';
+import { RecipeDetail } from './recipe-detail';
 import { TAB_MEMORY_KEY, TAB_MEMORY_STORAGE } from './tab-memory';
 import { TimerService, TIMER_ALERTS } from '../../core/timers/timer.service';
 import { TIMER_STORAGE } from '../../core/timers/timer-store';
 import { TIMER_NOW, TIMER_TICKER } from '../../core/timers/timer.model';
+import { UNITS_KEY, UNITS_STORAGE, UnitsPreference } from '../../core/units/units-preference';
+
+// The module's exports cannot be spied on directly (they are getters on a frozen namespace), so the module is replaced by
+// itself with `formatQuantity` wrapped in a counting mock that still runs the real function. Nothing else changes.
+jest.mock('@nabbit/recipe-core', () => {
+  const actual = jest.requireActual<typeof RecipeCore>('@nabbit/recipe-core');
+  return { ...actual, formatQuantity: jest.fn(actual.formatQuantity) };
+});
 
 const flour: Ingredient = {
   id: 'i1',
@@ -83,10 +93,19 @@ describe('RecipeDetail', () => {
     },
   };
   let timerStore = new Map<string, string>();
+  /** The units preference's storage. Seeded with metric, the mode these specs were written against; null starts as written. */
+  let unitsStore = new Map<string, string>();
+  const unitsSeed = { value: 'metric' as string | null };
+  /** Chooses a units mode the way the avatar menu does (the shared service), then lets the screen settle. */
+  const chooseMode = async (mode: UnitMode) => {
+    TestBed.inject(UnitsPreference).setMode(mode);
+    await settle();
+  };
 
   /** Set by a link setup: the routed harness the deep-link specs navigate with. */
   let harness: RouterTestingHarness | null = null;
   async function setup(impl: (id?: string) => unknown = () => of(recipe()), link?: string) {
+    unitsStore = new Map(unitsSeed.value === null ? [] : [[UNITS_KEY, unitsSeed.value]]);
     getRecipe = jest.fn((id?: string) => impl(id));
     deleteRecipe = jest.fn(() => of(undefined));
     updateRecipe = jest.fn((_id: string, input: { servings: number }) => of({ ...recipe(), servings: input.servings, version: 2 }));
@@ -116,6 +135,14 @@ describe('RecipeDetail', () => {
             getItem: (k: string) => timerStore.get(k) ?? null,
             setItem: (k: string, v: string) => void timerStore.set(k, v),
             removeItem: (k: string) => void timerStore.delete(k),
+          } as unknown as Storage,
+        },
+        {
+          provide: UNITS_STORAGE,
+          useValue: {
+            getItem: (k: string) => unitsStore.get(k) ?? null,
+            setItem: (k: string, v: string) => void unitsStore.set(k, v),
+            removeItem: (k: string) => void unitsStore.delete(k),
           } as unknown as Storage,
         },
         { provide: TIMER_NOW, useValue: () => timerClock.time },
@@ -153,6 +180,8 @@ describe('RecipeDetail', () => {
     localStorage.clear();
     tabStore = new Map();
     timerStore = new Map();
+    unitsSeed.value = 'metric';
+    unitsStore = new Map();
     timerClock.time = 1_800_000_000_000;
     timerClock.fn = null;
   });
@@ -267,26 +296,26 @@ describe('RecipeDetail', () => {
     it('converts temperatures inside nested steps in metric mode only', async () => {
       await setup(() => of(recipe([{ heading: 'Bake', steps: [{ steps: ['Heat oven to 350°F'] }] }])));
       await showInstructions();
-      expect(el().querySelector('.steps')?.textContent).toContain('180°C');
-      await click('mat-button-toggle[value="original"] button');
+      expect(el().querySelector('.steps')?.textContent).toContain('177°C');
+      await chooseMode('original');
       expect(el().querySelector('.steps')?.textContent).toContain('350°F');
     });
   });
 
-  it('renders metric by default with the note separately and marks to-taste', async () => {
+  it('renders metric (the seeded mode) with the note separately and marks to-taste', async () => {
     await setup();
     expect(ingredients()[0]).toContain('480 ml flour');
     expect(ingredients()[0]).toContain('sifted');
     expect(ingredients()[1]).toContain('salt to taste');
     expect(el().querySelectorAll('.ingredients li.fixed')).toHaveLength(1);
     await showInstructions();
-    expect(el().textContent).toContain('180°C');
+    expect(el().textContent).toContain('177°C');
   });
 
   it('scales 4 -> 6 servings without changing the stored recipe or making a request', async () => {
     await setup();
     const stored = JSON.stringify(recipe());
-    await click('mat-button-toggle[value="original"] button');
+    await chooseMode('original');
     await click('[aria-label="More servings"]');
     await click('[aria-label="More servings"]');
     expect(el().querySelector('output')?.textContent).toBe('6');
@@ -296,7 +325,7 @@ describe('RecipeDetail', () => {
     expect(JSON.stringify(c.recipe())).toBe(stored);
     expect(getRecipe).toHaveBeenCalledTimes(1);
 
-    await click('mat-button-toggle[value="metric"] button');
+    await chooseMode('metric');
     expect(ingredients()[0]).toContain('720 ml flour');
   });
 
@@ -307,19 +336,267 @@ describe('RecipeDetail', () => {
     expect(el().querySelector<HTMLButtonElement>('[aria-label="Fewer servings"]')?.disabled).toBe(true);
   });
 
-  it('toggles units and persists the choice', async () => {
-    await setup();
-    await click('mat-button-toggle[value="original"] button');
-    expect(ingredients()[0]).toContain('2 cups flour');
-    await showInstructions();
-    expect(el().textContent).toContain('350°F');
-    expect(localStorage.getItem(UNIT_MODE_KEY)).toBe('original');
+  describe('units mode (shared preference)', () => {
+    const unitsButton = () => el().querySelector<HTMLButtonElement>('app-recipe-units-button button.units-button');
+    const clickAdd = (n: number) => click(`.ingredients li:nth-child(${n}) .add-one`);
+    const addBtn = (n: number) => el().querySelectorAll('.add-one')[n] as HTMLElement;
+    const stubSnack = () =>
+      jest.spyOn(TestBed.inject(MatSnackBar), 'open').mockReturnValue({ onAction: () => new Subject<void>() } as never);
+
+    it('starts As written when nothing is remembered', async () => {
+      unitsSeed.value = null;
+      await setup();
+      expect(ingredients()[0]).toContain('2 cups flour');
+      await showInstructions();
+      expect(el().textContent).toContain('350°F');
+      expect(unitsButton()?.textContent?.trim()).toBe('Units: As written');
+    });
+
+    it('starts in the remembered mode', async () => {
+      unitsSeed.value = 'imperial';
+      await setup();
+      expect(unitsButton()?.getAttribute('aria-label')).toBe('Units, Imperial');
+      expect(unitsStore.get(UNITS_KEY)).toBe('imperial');
+    });
+
+    it('shows the three modes: ingredients and step temperatures', async () => {
+      await setup();
+      await showInstructions();
+      expect(el().textContent).toContain('177°C');
+      await chooseMode('original');
+      expect(ingredients()[0]).toContain('2 cups flour');
+      expect(el().textContent).toContain('350°F');
+      await chooseMode('imperial');
+      expect(ingredients()[0]).not.toContain('480 ml');
+      expect(ingredients()[0]).toContain('flour');
+      expect(el().textContent).toContain('350°F');
+      await chooseMode('metric');
+      expect(ingredients()[0]).toContain('480 ml flour');
+    });
+
+    it('persists a choice made through the shared preference, display only', async () => {
+      await setup();
+      await chooseMode('original');
+      expect(unitsStore.get(UNITS_KEY)).toBe('original');
+      expect(updateRecipe).not.toHaveBeenCalled();
+      expect(getRecipe).toHaveBeenCalledTimes(1);
+    });
+
+    it('no longer shows the old toggle', async () => {
+      await setup();
+      await chooseMode('original');
+      expect(el().querySelector('mat-button-toggle-group, mat-button-toggle')).toBeNull();
+    });
+
+    it('hosts the Units button in the controls row after the stepper and Reset, before keep-awake', async () => {
+      Object.defineProperty(navigator, 'wakeLock', { value: { request: jest.fn() }, configurable: true });
+      await setup();
+      await click('[aria-label="More servings"]');
+      const row = el().querySelector('.controls') as HTMLElement;
+      const order = ['.stepper', 'button.reset-scale', 'app-recipe-units-button', '.wake'].map((s) => row.querySelector(s));
+      expect(order.every((n) => n !== null)).toBe(true);
+      for (let i = 0; i < order.length - 1; i++) {
+        expect((order[i] as Node).compareDocumentPosition(order[i + 1] as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    });
+
+    it('also hosts it after the amount box when scaling by an ingredient', async () => {
+      await setup(() => of({ ...recipe(), scaleBy: 'i1' }));
+      const row = el().querySelector('.controls') as HTMLElement;
+      const box = row.querySelector('.anchor-box') as Node;
+      const button = row.querySelector('app-recipe-units-button') as Node;
+      expect(box.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('shows the button while the recipe is loading, above the Loading text', async () => {
+      const pending = new Subject<Recipe>();
+      await setup(() => pending);
+      const button = el().querySelector('app-recipe-units-button') as Node;
+      const loading = el().querySelector('[aria-busy="true"]') as Node;
+      expect(button).not.toBeNull();
+      expect(button.compareDocumentPosition(loading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      pending.next(recipe());
+      await settle();
+      expect(el().querySelectorAll('app-recipe-units-button')).toHaveLength(1);
+    });
+
+    it('shows the button for a recipe with no ingredients', async () => {
+      await setup(() => of({ ...recipe(), ingredients: [] }));
+      expect(el().querySelector('.empty')?.textContent).toBe('No ingredients listed');
+      expect(unitsButton()).not.toBeNull();
+    });
+
+    it('does not show the button for a missing recipe', async () => {
+      await setup(() => throwError(() => ({ status: 404 })));
+      expect(el().querySelector('app-recipe-units-button')).toBeNull();
+    });
+
+    it('the button and the shared preference agree, whichever changes the mode', async () => {
+      await setup();
+      expect(unitsButton()?.textContent?.trim()).toBe('Units: Metric');
+      await chooseMode('imperial');
+      expect(unitsButton()?.textContent?.trim()).toBe('Units: Imperial');
+      unitsButton()?.click();
+      await settle();
+      const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+      expect(items.map((i) => i.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+      items[2].click();
+      await settle();
+      expect(TestBed.inject(UnitsPreference).mode()).toBe('original');
+      expect(ingredients()[0]).toContain('2 cups flour');
+    });
+
+    it('one-tap add names the item in the mode in force at the tap', async () => {
+      await setup();
+      stubSnack();
+      await chooseMode('imperial');
+      await clickAdd(1);
+      expect(addItems).toHaveBeenLastCalledWith('L1', [listItemFor(flour, 'imperial')]);
+      expect(listItemFor(flour, 'imperial')).toEqual({ name: 'flour', quantity: 2, unit: 'cup' });
+    });
+
+    it('marks clear on a mode change from either control, and a round trip never brings them back', async () => {
+      await setup();
+      stubSnack();
+      await clickAdd(1);
+      expect(addBtn(0).textContent).toContain('✓');
+      await chooseMode('imperial');
+      expect(addBtn(0).textContent).not.toContain('✓');
+      await chooseMode('metric');
+      expect(addBtn(0).textContent).not.toContain('✓');
+      await clickAdd(1);
+      expect(addBtn(0).textContent).toContain('✓');
+      unitsButton()?.click();
+      await settle();
+      document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[2].click();
+      await settle();
+      expect(addBtn(0).textContent).not.toContain('✓');
+    });
+
+    it('passes the shared mode to the add-to-list dialog', async () => {
+      await setup();
+      await chooseMode('imperial');
+      const open = jest.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({ afterClosed: () => of(undefined) } as never);
+      await click('.actions button');
+      expect((open.mock.calls[0][1]?.data as { mode: string }).mode).toBe('imperial');
+    });
+
+    it('keeps the text a started timer captured when the mode changes', async () => {
+      await setup(() => of(recipe(['Bake at 350 F for 20 min'])));
+      await showInstructions();
+      const service = TestBed.inject(TimerService);
+      (el().querySelector('app-step-timer button') as HTMLElement).click();
+      await settle();
+      const captured = service.timers()[0].stepText;
+      expect(captured).toContain('°C');
+      await chooseMode('imperial');
+      expect(el().querySelector('#step-0')?.textContent).not.toContain('°C');
+      expect(service.timers()[0].stepText).toBe(captured);
+    });
   });
 
-  it('starts in original mode when remembered', async () => {
-    localStorage.setItem(UNIT_MODE_KEY, 'original');
-    await setup();
-    expect(ingredients()[0]).toContain('2 cups flour');
+  describe('units display: performance, safety and fallbacks (U3 NFR)', () => {
+    const modes: UnitMode[] = ['original', 'metric', 'imperial'];
+    const formatCalls = jest.mocked(formatQuantity);
+    const stepTexts = () =>
+      Array.from(el().querySelectorAll('.steps [data-testid="step"]')).map((s) => s.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+    const quantities = () => Array.from(el().querySelectorAll('.ingredients .qty')).map((q) => q.textContent ?? '');
+
+    it('NFR1.3: a second pass with no change formats nothing, and one mode change formats each line once', async () => {
+      await setup();
+      formatCalls.mockClear();
+      await settle();
+      fixture.detectChanges();
+      expect(formatCalls).not.toHaveBeenCalled();
+      TestBed.inject(UnitsPreference).setMode('imperial');
+      await settle();
+      expect(formatCalls.mock.calls.filter(([i]) => i.id === 'i1')).toHaveLength(1);
+      expect(formatCalls.mock.calls.filter(([i]) => i.id === 'i2')).toHaveLength(1);
+    });
+
+    it('NFR1.4: a 40-ingredient, 30-step recipe updates in the same change cycle on a mode change', async () => {
+      const many: Ingredient[] = Array.from({ length: 40 }, (_, n) => ({
+        id: `m${n}`,
+        original: `${n + 1} cups item${n}`,
+        quantity: n + 1,
+        unit: 'cup',
+        name: `item${n}`,
+        scalable: true,
+        metric: { quantity: (n + 1) * 240, unit: 'ml' },
+      }));
+      const steps = Array.from({ length: 30 }, (_, n) => `Step ${n} bake at ${150 + n} C`);
+      await setup(() => of({ ...recipe(steps), ingredients: many }));
+      await showInstructions();
+      expect(quantities()).toHaveLength(40);
+      expect(stepTexts()).toHaveLength(30);
+      const before = { qty: quantities(), steps: stepTexts() };
+      TestBed.inject(UnitsPreference).setMode('imperial');
+      fixture.detectChanges(); // one cycle, no whenStable
+      expect(quantities()).toEqual(many.map((i) => formatQuantity(i, 'imperial')));
+      expect(quantities()).not.toEqual(before.qty);
+      expect(stepTexts()[0]).toContain('°F');
+      expect(stepTexts()).not.toEqual(before.steps);
+    });
+
+    it.each(modes)('NFR7.3: markup in a name and a step is literal text in %s mode', async (mode) => {
+      const hostile: Ingredient = { ...flour, name: '<b>x</b> flour' };
+      await setup(() => of({ ...recipe(['Stir <b>x</b> in', 'Bake at 180 C']), ingredients: [hostile] }));
+      await showInstructions();
+      await chooseMode(mode);
+      expect(ingredients()[0]).toContain('<b>x</b> flour');
+      expect(stepTexts()[0]).toBe('Stir <b>x</b> in');
+      expect(el().querySelectorAll('.ingredients b, ol.steps b')).toHaveLength(0);
+      expect(el().querySelector('.add-one')?.getAttribute('aria-label')).toBe('Add <b>x</b> flour to shopping list');
+    });
+
+    it('NFR7.5: changing the mode, from the service or the button, never reads or writes the list or the recipe', async () => {
+      await setup();
+      const resolved = resolve.mock.calls.length;
+      for (const mode of [...modes, 'metric' as UnitMode]) await chooseMode(mode);
+      el().querySelector<HTMLElement>('app-recipe-units-button button.units-button')?.click();
+      await settle();
+      document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[1].click(); // Imperial (the menu lists Metric, Imperial, As written)
+      await settle();
+      expect(TestBed.inject(UnitsPreference).mode()).toBe('imperial');
+      expect(getList).not.toHaveBeenCalled();
+      expect(addItems).not.toHaveBeenCalled();
+      expect(deleteItem).not.toHaveBeenCalled();
+      expect(updateRecipe).not.toHaveBeenCalled();
+      expect(remember).not.toHaveBeenCalled();
+      expect(resolve.mock.calls).toHaveLength(resolved);
+      expect(getRecipe).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(modes)('NFR2.1: a range, a to-taste line, an unknown unit and a missing metric show as written in %s mode', async (mode) => {
+      const range: Ingredient = { id: 'a', original: '2-3 cups flour', quantity: 2, quantityMax: 3, unit: 'cup', name: 'flour', scalable: true };
+      const unknown: Ingredient = { id: 'c', original: '1 bunch parsley', quantity: 1, unit: 'bunch' as Ingredient['unit'], name: 'parsley', scalable: true };
+      const noMetric: Ingredient = { id: 'd', original: '2 cups rice', quantity: 2, unit: 'cup', name: 'rice', scalable: true };
+      await setup(() => of({ ...recipe(), ingredients: [range, salt, unknown, noMetric] }));
+      await chooseMode(mode);
+      // Metric derives amounts for the two convertible lines even with no stored metric; the other lines stay as written.
+      const expected = mode === 'metric' ? ['480–720 ml flour', 'salt to taste', '1 bunch parsley', '480 ml rice'] : ['2–3 cups flour', 'salt to taste', '1 bunch parsley', '2 cups rice'];
+      expect(quantities()).toEqual(expected);
+      expect(el().textContent).not.toMatch(/NaN|undefined|Infinity/);
+    });
+
+    it('NFR2.2: the same recipe in the same mode shows the same text again, and a step with no temperature is unchanged', async () => {
+      await setup(() => of(recipe(['Stir well and rest', 'Heat oven to 350°F'])));
+      await showInstructions();
+      const seen = new Map<UnitMode, { qty: string[]; steps: string[] }>();
+      let repeats = 0;
+      for (const mode of [...modes, 'metric' as UnitMode, 'imperial' as UnitMode, 'original' as UnitMode]) {
+        await chooseMode(mode);
+        const now = { qty: quantities(), steps: stepTexts() };
+        const earlier = seen.get(mode);
+        if (earlier) {
+          expect(now).toEqual(earlier);
+          repeats++;
+        }
+        seen.set(mode, now);
+        expect(now.steps[0]).toBe('Stir well and rest');
+      }
+      expect(repeats).toBe(3);
+    });
   });
 
   it('hides the wake lock toggle when unsupported', async () => {
@@ -474,7 +751,7 @@ describe('RecipeDetail', () => {
     it('posts the original-mode text', async () => {
       await setup();
       stubSnack();
-      await click('mat-button-toggle[value="original"] button');
+      await chooseMode('original');
       await click('.ingredients li:nth-child(1) .add-one');
       expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 2, unit: 'cup' }]);
     });
@@ -519,7 +796,7 @@ describe('RecipeDetail', () => {
       expect(addBtn(0).textContent).not.toContain('✓');
       await click('.ingredients li:nth-child(1) .add-one');
       expect(addBtn(0).textContent).toContain('✓');
-      await click('mat-button-toggle[value="original"] button');
+      await chooseMode('original');
       expect(addBtn(0).textContent).not.toContain('✓');
     });
 
@@ -601,7 +878,7 @@ describe('RecipeDetail', () => {
 
     it('milk 4 l -> 6 l gives x1.5, derived servings and scaled ingredients', async () => {
       await setup(() => of(cheese('milk')));
-      await click('mat-button-toggle[value="original"] button');
+      await chooseMode('original');
       await type('6');
       expect(factorText()).toContain('×1.5');
       expect(el().querySelector('.derived-servings')?.textContent).toContain('6');

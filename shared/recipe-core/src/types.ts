@@ -11,6 +11,16 @@ export interface MetricAmount {
   unit: 'ml' | 'l' | 'g' | 'kg';
 }
 
+/** How amounts and temperatures are shown: converted to metric, converted to imperial, or as written. */
+export type UnitMode = 'metric' | 'imperial' | 'original';
+
+/** One imperial amount: a single unit and value, never mixed units. `text` has no ingredient name. */
+export interface ConvertedAmount {
+  value: number;
+  unit: 'tsp' | 'tbsp' | 'floz' | 'cup' | 'oz' | 'lb';
+  text: string;
+}
+
 export interface Ingredient {
   id: string;
   /** The raw line as originally written. */

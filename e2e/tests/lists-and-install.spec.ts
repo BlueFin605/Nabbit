@@ -1,4 +1,7 @@
-import { expect, test } from '../fixtures/api';
+import { expect, test, useMetricUnits } from '../fixtures/api';
+
+// The app default is As written; the list item names pin metric text, so these journeys start in Metric.
+test.beforeEach(({ page }) => useMetricUnits(page));
 
 test.describe('journey 4: add to list, check, delete, undo', () => {
   test('unticked ingredient is skipped; tap checks and moves down; double-tap deletes; Undo restores', async ({ page, api }) => {

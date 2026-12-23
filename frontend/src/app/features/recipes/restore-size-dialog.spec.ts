@@ -1,6 +1,6 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { MAT_DIALOG_DATA } from '@angular/material/dialog';
-import type { Ingredient } from '@nabbit/recipe-core';
+import { formatQuantity, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 import { RestoreSizeDialog, compareSizes, type RestoreSizeData } from './restore-size-dialog';
 
 const ing = (id: string, name: string, quantity: number, unit: Ingredient['unit'] = ''): Ingredient => ({
@@ -99,9 +99,35 @@ describe('RestoreSizeDialog', () => {
 
   it('renders a changed line in metric mode with an arrow', () => {
     const cup: Ingredient = { ...ing('f', 'flour', 2, 'cup'), metric: { quantity: 480, unit: 'ml' } };
-    setup({ mode: 'metric', current: [cup], original: [{ ...cup, metric: { quantity: 240, unit: 'ml' } }] });
+    setup({ mode: 'metric', current: [cup], original: [{ ...cup, quantity: 1, metric: { quantity: 240, unit: 'ml' } }] });
     expect(text('.compare li')).toContain('480 ml flour → 240 ml flour');
   });
+
+  it('renders quantities in Imperial mode and flags a real change', () => {
+    const big: Ingredient = { ...ing('f', 'flour', 2, 'cup'), metric: { quantity: 480, unit: 'ml' } };
+    const small: Ingredient = { ...big, quantity: 1, metric: { quantity: 240, unit: 'ml' } };
+    setup({ mode: 'imperial', current: [big], original: [small] });
+    expect(text('.compare li')).toBe('Changed: ' + formatQuantity(big, 'imperial') + ' → ' + formatQuantity(small, 'imperial'));
+    expect(formatQuantity(big, 'imperial')).not.toBe(formatQuantity(big, 'metric'));
+  });
+
+  it('flags a row by the stored amount, never by the text: same stored amount, no flag even if the metric differs', () => {
+    const cup: Ingredient = { ...ing('f', 'flour', 2, 'cup'), metric: { quantity: 480, unit: 'ml' } };
+    const sameAmount: Ingredient = { ...cup, metric: { quantity: 240, unit: 'ml' } };
+    const r = compareSizes([cup], [sameAmount], 'metric');
+    expect(r.rows[0].changed).toBe(false);
+  });
+
+  it.each<UnitMode>(['original', 'metric', 'imperial'])(
+    'flags a row whose stored amount differs even when both read the same text (%s)',
+    (mode) => {
+      const a: Ingredient = { ...ing('f', 'flour', 2, 'cup'), metric: { quantity: 480, unit: 'ml' } };
+      const b: Ingredient = { ...a, quantity: 2.001 };
+      const r = compareSizes([a], [b], mode);
+      expect(r.rows[0].current).toBe(r.rows[0].original);
+      expect(r.rows[0].changed).toBe(true);
+    },
+  );
 
   it('mentions the cleared default scaling ingredient only when asked', () => {
     setup({ clearsScaleBy: true });
