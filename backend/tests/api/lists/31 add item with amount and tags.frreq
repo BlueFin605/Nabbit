@@ -1,0 +1,55 @@
+{
+    "id": "846e36a0-7bdd-47fd-8f57-e34832f3b10e",
+    "name": "31 add item with amount and tags",
+    "verb": "post",
+    "protocol": "http",
+    "url": "{{baseUrl}}/lists/{{itemListId}}/items",
+    "headers": [],
+    "parameters": [],
+    "body": {
+        "contentType": "application/json",
+        "body": "{\"name\":\"Flour\",\"quantity\":1.5,\"unit\":\"litres\",\"tags\":[\" Baking \",\"baking\"]}"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 201,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"id\",\n    \"name\",\n    \"items\",\n    \"version\",\n    \"updatedAt\"\n  ],\n  \"properties\": {\n    \"id\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    },\n    \"name\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    },\n    \"items\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"id\",\n          \"name\",\n          \"category\",\n          \"checked\"\n        ],\n        \"properties\": {\n          \"id\": {\n            \"type\": \"string\"\n          },\n          \"name\": {\n            \"type\": \"string\"\n          },\n          \"category\": {\n            \"type\": \"string\"\n          },\n          \"checked\": {\n            \"type\": \"boolean\"\n          }\n        }\n      },\n      \"minItems\": 1,\n      \"maxItems\": 1,\n      \"contains\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"name\"\n        ],\n        \"properties\": {\n          \"name\": {\n            \"const\": \"Flour\"\n          },\n          \"quantity\": {\n            \"const\": 1.5\n          },\n          \"unit\": {\n            \"const\": \"l\"\n          },\n          \"tags\": {\n            \"const\": [\n              \"Baking\"\n            ]\n          }\n        }\n      }\n    },\n    \"version\": {\n      \"type\": \"integer\",\n      \"minimum\": 1\n    },\n    \"updatedAt\": {\n      \"type\": \"string\",\n      \"format\": \"date-time\"\n    }\n  }\n}"
+        }
+    },
+    "capture": [
+        {
+            "variable": "amountItemId",
+            "from": "body",
+            "path": "$.items[0].id",
+            "id": "973d356c-0560-4130-a387-a46a2bcc6887"
+        },
+        {
+            "variable": "itemListVersion",
+            "from": "body",
+            "path": "$.version",
+            "id": "f0ecab3e-a625-400d-af60-732b68362e4f"
+        }
+    ]
+}

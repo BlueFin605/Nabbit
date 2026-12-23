@@ -1,0 +1,37 @@
+{
+    "id": "1d4c859e-d104-4a2e-ae8a-d5e8ef828d6a",
+    "name": "38 delete list for item fields",
+    "verb": "delete",
+    "protocol": "http",
+    "url": "{{baseUrl}}/lists/{{itemListId}}",
+    "headers": [],
+    "parameters": [],
+    "body": {
+        "contentType": "none"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [],
+    "validation": {
+        "type": "ResponseCode",
+        "headers": [],
+        "body": "None",
+        "httpCode": 204
+    }
+}

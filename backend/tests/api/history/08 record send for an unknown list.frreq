@@ -1,0 +1,41 @@
+{
+    "id": "6969c2ba-99ab-4d06-bc3f-aa2b7ada04df",
+    "name": "08 record send for an unknown list",
+    "verb": "post",
+    "protocol": "http",
+    "url": "{{baseUrl}}/lists/no-such-list/sends",
+    "headers": [],
+    "parameters": [],
+    "body": {
+        "contentType": "application/json",
+        "body": "{\"supermarket\":\"new-world\",\"savedListRef\":\"ref-1\",\"itemsSent\":[\"a\"],\"itemsLeftOff\":[{\"itemId\":\"{{breadId}}\",\"name\":\"Bread\"}]}"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 404,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"error\"\n  ],\n  \"properties\": {\n    \"error\": {\n      \"const\": \"not_found\"\n    }\n  }\n}"
+        }
+    }
+}

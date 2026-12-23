@@ -8,7 +8,8 @@
     "shared/*",
     "backend",
     "frontend",
-    "e2e"
+    "e2e",
+    "extension"
   ],
   "scripts": {
     "lint": "eslint . && npm run lint -w frontend",
@@ -22,6 +23,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.14.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.1",

@@ -1,4 +1,4 @@
-import type { Recipe, RecipeDraft, ShoppingList } from '@nabbit/recipe-core';
+import type { ListUnit, Recipe, RecipeDraft, ShoppingList } from '@nabbit/recipe-core';
 
 export type { Recipe, RecipeDraft, ShoppingList };
 
@@ -68,12 +68,23 @@ export interface ListSummary {
   updatedAt: string;
 }
 
+/** What to do when an unchecked item with the same name is already on the list; with none the server skips the match. */
+export type DuplicateChoice = 'add-together' | 'separate';
+
 export interface NewListItem {
+  quantity?: number;
+  unit?: ListUnit;
+  tags?: string[];
+  onDuplicate?: DuplicateChoice;
   name: string;
   category?: string;
 }
 
+/** Absent keeps the stored value; null clears it (clearing the quantity clears the unit). */
 export interface ItemPatch {
+  quantity?: number | null;
+  unit?: ListUnit | null;
+  tags?: string[] | null;
   checked?: boolean;
   name?: string;
   category?: string;
@@ -83,3 +94,30 @@ export interface ItemSuggestion {
   name: string;
   category: string;
 }
+
+export type SupermarketId = 'new-world' | 'paknsave';
+
+/** The product the user last confirmed for an item at one supermarket. */
+export interface HistoryChoice {
+  item: string;
+  supermarket: SupermarketId;
+  productName: string;
+  productId: string;
+  packSize?: string;
+  confirmedAt?: string;
+}
+
+export interface SendRecordInput {
+  supermarket: SupermarketId;
+  savedListRef?: string | null;
+  itemsSent: string[];
+  itemsLeftOff: { itemId: string; name: string }[];
+}
+
+export interface SendRecord extends SendRecordInput {
+  sendId: string;
+  sentAt: string;
+}
+
+/** Item ids left off the latest send, per supermarket that has had a send. */
+export type NotSent = Partial<Record<SupermarketId, string[]>>;

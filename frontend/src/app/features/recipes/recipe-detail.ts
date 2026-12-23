@@ -14,18 +14,20 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, type ParamMap } from '@angular/router';
-import { map, switchMap, type Subscription } from 'rxjs';
+import { EMPTY, map, of, switchMap, type Observable, type Subscription } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatButtonModule } from '@angular/material/button';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import {
   anchorAmount,
+  canAddTogether,
+  findDuplicate,
   findDurations,
   formatQuantity,
   isScaleAnchor,
   isStepGroup,
-  listItemName,
+  itemDisplayText,
   scaleIngredient,
   type FoundDuration,
   type Ingredient,
@@ -34,13 +36,14 @@ import {
   type UnitMode,
 } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
-import type { Recipe, RecipeInput } from '../../core/api/api.types';
+import type { DuplicateChoice, Recipe, RecipeInput } from '../../core/api/api.types';
 import { ConfirmDialog, type ConfirmDialogData } from '../../shared/confirm-dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { CONFLICT_MESSAGE, isVersionConflict } from './recipe-editor';
 import { imageUrl } from '../../core/api/image-url';
 import { RecipeDeleter } from './recipe-deleter';
-import { AddToListDialog, type AddToListData, type AddToListResult } from './add-to-list-dialog';
+import { AddToListDialog, listItemFor, type AddToListData, type AddToListResult } from './add-to-list-dialog';
+import { DuplicateAskDialog, type DuplicateAnswer, type DuplicateMatch } from '../lists/duplicate-ask-dialog';
 import { ListTarget } from '../lists/list-target';
 import { RestoreSizeDialog, type RestoreSizeData } from './restore-size-dialog';
 import { RecipeUnitsButton } from './recipe-units-button';
@@ -715,37 +718,66 @@ export class RecipeDetail implements OnInit {
     this.deleter.confirmAndDelete(r.id, { onDeleted: () => void this.router.navigate(['/recipes']) }, r.title);
   }
 
-  /** One-tap add of a single ingredient to the target list, with Undo. */
+  /**
+   * One-tap add of a single ingredient to the target list, with Undo. When an unchecked item of the same name
+   * is already on the list, the same duplicate question as the list screen is asked first (Add together when
+   * the units match, Separate row, Cancel), so the amount is never dropped; Cancel adds nothing.
+   */
   protected addOne(ingredientId: string): void {
     const ing = this.scaledIngredients().find((i) => i.id === ingredientId);
     if (!ing || this.adding.has(ingredientId)) return;
-    const name = listItemName(ing, this.mode());
+    const item = listItemFor(ing, this.mode());
     this.adding.add(ingredientId);
     this.listTarget
       .resolve()
       .pipe(
         switchMap((list) =>
           this.api.getList(list.id).pipe(
-            switchMap((before) =>
-              this.api.addItems(list.id, [{ name }]).pipe(
-                map((res) => {
-                  const known = new Set(before.items.map((it) => it.id));
-                  return { list, created: res.items.find((it) => !known.has(it.id)) };
+            switchMap((before) => {
+              const dup = findDuplicate(before.items, item.name);
+              const choice$: Observable<DuplicateChoice | undefined> = dup
+                ? this.askDuplicate({
+                    key: 0,
+                    name: item.name,
+                    existing: itemDisplayText(dup),
+                    incoming: itemDisplayText(item),
+                    canAddTogether: canAddTogether(dup, item),
+                  })
+                : of(undefined);
+              return choice$.pipe(
+                switchMap((choice) => {
+                  if (dup && !choice) {
+                    this.adding.delete(ingredientId); // Cancel changes nothing
+                    return EMPTY;
+                  }
+                  const sent = choice ? { ...item, onDuplicate: choice } : item;
+                  return this.api.addItems(list.id, [sent]).pipe(
+                    map((res) => {
+                      const known = new Set(before.items.map((it) => it.id));
+                      return { list, choice, created: res.items.find((it) => !known.has(it.id)) };
+                    }),
+                  );
                 }),
-              ),
-            ),
+              );
+            }),
           ),
         ),
       )
       .subscribe({
-        next: ({ list, created }) => {
+        next: ({ list, choice, created }) => {
           this.adding.delete(ingredientId);
           this.listTarget.remember(list.id);
-          this.setAdded(ingredientId, true);
           if (!created) {
-            this.snack.open(`Already on ${list.name}`, 'OK', { duration: 5000 });
+            if (choice === 'add-together') {
+              this.setAdded(ingredientId, true);
+              this.snack.open(`Added to the ${item.name} on ${list.name}`, 'OK', { duration: 5000 });
+            } else {
+              // The name reached the list after it was read: nothing was added, so tap again to choose.
+              this.snack.open(`${item.name} is already on ${list.name}. Tap again to choose what to do.`, 'OK', { duration: 5000 });
+            }
             return;
           }
+          this.setAdded(ingredientId, true);
           this.snack
             .open(`Added to ${list.name}`, 'Undo', { duration: 5000 })
             .onAction()
@@ -761,6 +793,14 @@ export class RecipeDetail implements OnInit {
           this.snack.open("Couldn't add that ingredient", 'OK', { duration: 5000 });
         },
       });
+  }
+
+  /** The list screen's duplicate question for one item; the choice, or undefined on Cancel. */
+  private askDuplicate(match: DuplicateMatch): Observable<DuplicateChoice | undefined> {
+    return this.dialog
+      .open<DuplicateAskDialog, { matches: DuplicateMatch[] }, DuplicateAnswer>(DuplicateAskDialog, { data: { matches: [match] } })
+      .afterClosed()
+      .pipe(map((answer) => answer?.[match.key]));
   }
 
   private setAdded(id: string, on: boolean): void {

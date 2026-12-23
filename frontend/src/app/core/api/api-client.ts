@@ -6,16 +6,21 @@ import type {
   ImageContentType,
   ImageUpload,
   ImportRequest,
+  HistoryChoice,
   ImportResult,
   ItemPatch,
   ItemSuggestion,
   ListSummary,
   NewListItem,
+  NotSent,
   Recipe,
   RecipeInput,
   RecipeQuery,
   RecipeSummary,
+  SendRecord,
+  SendRecordInput,
   ShoppingList,
+  SupermarketId,
 } from './api.types';
 
 /** Typed wrapper over every Nabbit backend route. Auth is attached by the auth interceptor. */
@@ -130,5 +135,41 @@ export class ApiClient {
   /** Autocomplete from the user's item memory (up to 8, most-used first). */
   suggestItems(q: string): Observable<ItemSuggestion[]> {
     return this.http.get<ItemSuggestion[]>(this.url('/items/suggest'), { params: new HttpParams().set('q', q) });
+  }
+
+  // ---- shopping history ----
+
+  /** The remembered product for an item at a supermarket, or null. Never searches the store. */
+  getSuggestion(supermarket: SupermarketId, item: string): Observable<{ choice: HistoryChoice | null }> {
+    return this.http.get<{ choice: HistoryChoice | null }>(this.url('/history/choices/suggestion'), {
+      params: new HttpParams().set('supermarket', supermarket).set('item', item),
+    });
+  }
+
+  /** Remember the product the user confirmed (replaces any earlier choice for the item and supermarket). */
+  saveChoice(choice: Omit<HistoryChoice, 'confirmedAt'>): Observable<HistoryChoice> {
+    return this.http.put<HistoryChoice>(this.url('/history/choices'), choice);
+  }
+
+  /** Clear every remembered choice for one supermarket. */
+  clearChoices(supermarket: SupermarketId): Observable<void> {
+    return this.http.delete<void>(this.url('/history/choices'), { params: new HttpParams().set('supermarket', supermarket) });
+  }
+
+  /** Record a send; never changes the list or its version. */
+  recordSend(listId: string, send: SendRecordInput): Observable<SendRecord> {
+    return this.http.post<SendRecord>(this.url(`/lists/${encodeURIComponent(listId)}/sends`), send);
+  }
+
+  /** The latest send of the list to a supermarket; 404 when there has been none. */
+  latestSend(listId: string, supermarket: SupermarketId): Observable<SendRecord> {
+    return this.http.get<SendRecord>(this.url(`/lists/${encodeURIComponent(listId)}/sends/latest`), {
+      params: new HttpParams().set('supermarket', supermarket),
+    });
+  }
+
+  /** Item ids left off the latest send to each supermarket (the "Not sent" marks). */
+  notSent(listId: string): Observable<NotSent> {
+    return this.http.get<NotSent>(this.url(`/lists/${encodeURIComponent(listId)}/sends/not-sent`));
   }
 }

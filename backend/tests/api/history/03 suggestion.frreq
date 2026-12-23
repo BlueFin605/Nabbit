@@ -1,0 +1,215 @@
+{
+    "id": "d00dc8d3-3e85-4493-b509-cdc6735b7d35",
+    "name": "03 suggestion",
+    "verb": "get",
+    "protocol": "http",
+    "url": "{{baseUrl}}/history/choices/suggestion",
+    "headers": [],
+    "parameters": [
+        {
+            "key": "supermarket",
+            "value": "new-world",
+            "active": true,
+            "id": "4f114909-6149-415f-b24a-50a0aeefa7ac"
+        },
+        {
+            "key": "item",
+            "value": "whole milk",
+            "active": true,
+            "id": "d3f3aab1-162f-4b20-aeac-bc2db1938bf8"
+        }
+    ],
+    "body": {
+        "contentType": "none"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [
+        {
+            "id": "fd3e2457-86f3-43f9-8758-bc06a64019cf",
+            "name": "primary",
+            "parameters": [],
+            "headers": [],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 200,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"choice\"\n  ],\n  \"properties\": {\n    \"choice\": {\n      \"type\": \"object\",\n      \"required\": [\n        \"productId\"\n      ],\n      \"properties\": {\n        \"productId\": {\n          \"const\": \"P2\"\n        }\n      }\n    }\n  }\n}"
+                }
+            }
+        },
+        {
+            "id": "4bad5e6c-2d5c-42ca-b94a-e8a2effc5137",
+            "name": "a different supermarket has none",
+            "parameters": [
+                {
+                    "key": "supermarket",
+                    "value": "paknsave",
+                    "active": true,
+                    "id": "e922e2b8-a23e-468c-8d9d-cfa24a49f5af"
+                }
+            ],
+            "headers": [],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 200,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"choice\"\n  ],\n  \"properties\": {\n    \"choice\": {\n      \"type\": \"null\"\n    }\n  }\n}"
+                }
+            }
+        },
+        {
+            "id": "2f197d7a-cfeb-4d5c-ba77-c18f3ef8402f",
+            "name": "another owner has none",
+            "parameters": [],
+            "headers": [
+                {
+                    "key": "Authorization",
+                    "value": "{{otherAuthHeader}}",
+                    "active": true,
+                    "id": "8648cf46-06c2-4997-a9f4-0eecb9abd0ac"
+                }
+            ],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 200,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"choice\"\n  ],\n  \"properties\": {\n    \"choice\": {\n      \"type\": \"null\"\n    }\n  }\n}"
+                }
+            }
+        },
+        {
+            "id": "d74ea269-9b3a-4da5-b581-92db5e8c0c63",
+            "name": "no auth",
+            "parameters": [],
+            "headers": [
+                {
+                    "key": "Authorization",
+                    "value": "Bearer not-a-valid-token",
+                    "active": true,
+                    "id": "b7ab34b7-ef1b-4322-babe-23b5be48f796"
+                }
+            ],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 401,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"error\"\n  ],\n  \"properties\": {\n    \"error\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    }\n  }\n}"
+                }
+            }
+        }
+    ],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 200,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"choice\"\n  ],\n  \"properties\": {\n    \"choice\": {\n      \"type\": \"object\",\n      \"required\": [\n        \"productId\"\n      ],\n      \"properties\": {\n        \"productId\": {\n          \"const\": \"P2\"\n        }\n      }\n    }\n  }\n}"
+        }
+    }
+}

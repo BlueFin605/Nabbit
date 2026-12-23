@@ -46,6 +46,16 @@ describe('Auth.logout', () => {
     expect(auth.takeSignedOutFlag()).toBe(false);
   });
 
+  it('keeps the web sign-out flag in sessionStorage and does not touch the last-list id', async () => {
+    (environment as { disableAuth: boolean }).disableAuth = false;
+    const { auth } = setup();
+    await auth.whenReady();
+    localStorage.setItem('nabbit.lastListId', 'l1');
+    auth.logout();
+    expect(sessionStorage.getItem('nabbit.signedOut')).toBe('1');
+    expect(localStorage.getItem('nabbit.lastListId')).toBe('l1');
+  });
+
   it('does not redirect in disableAuth (dev) mode', async () => {
     (environment as { disableAuth: boolean }).disableAuth = true;
     const { auth, navigate } = setup();

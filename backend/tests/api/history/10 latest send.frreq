@@ -1,0 +1,167 @@
+{
+    "id": "c9bacffc-b5e6-46a4-a66d-154b7e82c237",
+    "name": "10 latest send",
+    "verb": "get",
+    "protocol": "http",
+    "url": "{{baseUrl}}/lists/{{sendListId}}/sends/latest",
+    "headers": [],
+    "parameters": [
+        {
+            "key": "supermarket",
+            "value": "new-world",
+            "active": true,
+            "id": "4807d296-97e6-4fb9-8d48-7db20a52791b"
+        }
+    ],
+    "body": {
+        "contentType": "none"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [
+        {
+            "id": "6a7f5894-889d-4d05-a7be-5aff25eb45e2",
+            "name": "primary",
+            "parameters": [],
+            "headers": [],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 200,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"sendId\",\n    \"itemsLeftOff\",\n    \"sentAt\"\n  ],\n  \"properties\": {\n    \"itemsLeftOff\": {\n      \"type\": \"array\",\n      \"minItems\": 1\n    }\n  }\n}"
+                }
+            }
+        },
+        {
+            "id": "fd64bfbb-0a2b-4e93-8420-7eeac80e2a66",
+            "name": "no send to the other supermarket",
+            "parameters": [
+                {
+                    "key": "supermarket",
+                    "value": "paknsave",
+                    "active": true,
+                    "id": "83d9f35f-6a8f-49a9-86bf-65669ca79974"
+                }
+            ],
+            "headers": [],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 404,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"error\"\n  ],\n  \"properties\": {\n    \"error\": {\n      \"const\": \"not_found\"\n    }\n  }\n}"
+                }
+            }
+        },
+        {
+            "id": "accd3df8-3c1c-4d67-8b44-88b8ac4b4c8e",
+            "name": "another owner",
+            "parameters": [],
+            "headers": [
+                {
+                    "key": "Authorization",
+                    "value": "{{otherAuthHeader}}",
+                    "active": true,
+                    "id": "4169d41c-8d68-4b45-8c1a-92c40a2661a8"
+                }
+            ],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 404,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"error\"\n  ],\n  \"properties\": {\n    \"error\": {\n      \"const\": \"not_found\"\n    }\n  }\n}"
+                }
+            }
+        }
+    ],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 200,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"sendId\",\n    \"itemsLeftOff\",\n    \"sentAt\"\n  ],\n  \"properties\": {\n    \"itemsLeftOff\": {\n      \"type\": \"array\",\n      \"minItems\": 1\n    }\n  }\n}"
+        }
+    }
+}

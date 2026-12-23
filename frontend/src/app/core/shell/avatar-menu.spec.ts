@@ -2,6 +2,7 @@ import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { Auth, type AuthUser } from '../auth/auth';
 import { UNITS_STORAGE, UnitsPreference } from '../units/units-preference';
 import { AvatarMenu, avatarColour, avatarInitial } from './avatar-menu';
@@ -464,5 +465,66 @@ describe('AvatarMenu', () => {
       await open();
       expect(unitsRow()).not.toBeNull();
     });
+  });
+});
+
+describe('AvatarMenu "About the app" entry (NFR6.2, NFR7.1)', () => {
+  const user = signal<AuthUser | null>({ userId: 'u1', email: 'dev@example.com', displayName: 'Local Dev User' });
+
+  async function openMenu(): Promise<HTMLElement> {
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Auth, useValue: { user } }] });
+    const fixture = TestBed.createComponent(Host);
+    const el = fixture.nativeElement as HTMLElement;
+    document.body.appendChild(el);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    el.querySelector<HTMLButtonElement>('button.avatar-btn')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return el;
+  }
+
+  afterEach(() => {
+    delete environment.nativeApp;
+    document.body.innerHTML = '';
+  });
+
+  it('is absent in the web build', async () => {
+    const el = await openMenu();
+    expect(el.querySelector('[data-testid="about-link"]')).toBeNull();
+  });
+
+  it('is a menu item linking to /about in the app', async () => {
+    environment.nativeApp = {
+      scheme: 'com.bluefin605.nabbit',
+      siteOrigin: 'https://nabbit.example.com',
+      updateFolder: '/android/bundles/',
+      logoutUri: 'com.bluefin605.nabbit://signout',
+    };
+    const el = await openMenu();
+    const link = el.querySelector<HTMLAnchorElement>('[data-testid="about-link"]')!;
+    expect(link.textContent.trim()).toBe('About the app');
+    expect(link.getAttribute('role')).toBe('menuitem');
+    expect(link.getAttribute('href')).toBe('/about');
+  });
+
+  it('has no Supermarkets entry in the web build (D11)', async () => {
+    const el = await openMenu();
+    expect(el.querySelector('[data-testid="supermarkets-link"]')).toBeNull();
+  });
+
+  it('has a Supermarkets menu item linking to /supermarkets in the app', async () => {
+    environment.nativeApp = {
+      scheme: 'com.bluefin605.nabbit',
+      siteOrigin: 'https://nabbit.example.com',
+      updateFolder: '/android/bundles/',
+      logoutUri: 'com.bluefin605.nabbit://signout',
+    };
+    const el = await openMenu();
+    const link = el.querySelector<HTMLAnchorElement>('[data-testid="supermarkets-link"]')!;
+    expect(link.textContent.trim()).toBe('Supermarkets');
+    expect(link.getAttribute('role')).toBe('menuitem');
+    expect(link.getAttribute('href')).toBe('/supermarkets');
   });
 });

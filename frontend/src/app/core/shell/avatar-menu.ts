@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { UnitMode } from '@nabbit/recipe-core';
+import { environment } from '../../../environments/environment';
 import { Auth } from '../auth/auth';
 import { UnitsPreference, unitModeLabel } from '../units/units-preference';
 
@@ -126,6 +127,12 @@ let nextAvatarMenuId = 0;
               <span aria-hidden="true">&rsaquo;</span>
             </button>
             <a role="menuitem" class="menu-item help-link" routerLink="/help">Help</a>
+            @if (showSupermarkets) {
+              <a role="menuitem" class="menu-item supermarkets-link" routerLink="/supermarkets" data-testid="supermarkets-link">Supermarkets</a>
+            }
+            @if (showAbout) {
+              <a role="menuitem" class="menu-item about-link" routerLink="/about" data-testid="about-link">About the app</a>
+            }
             <button #signOutItem type="button" role="menuitem" class="signout" (click)="onSignOut()">Sign out</button>
           </div>
         } @else {
@@ -159,6 +166,10 @@ let nextAvatarMenuId = 0;
 })
 export class AvatarMenu {
   protected readonly auth = inject(Auth);
+  /** "About the app" is offered only inside the Android app. */
+  protected readonly showAbout = !!environment.nativeApp;
+  /** "Supermarkets" (sign-in to New World and Pak'nSave) is offered only inside the Android app (D11). */
+  protected readonly showSupermarkets = !!environment.nativeApp;
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
 

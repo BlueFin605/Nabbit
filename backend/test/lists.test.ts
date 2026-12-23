@@ -197,3 +197,196 @@ describe('cross-owner isolation', () => {
     expect((await call('GET', `/lists/${l.id}`, 'u1')).json.items).toHaveLength(1);
   });
 });
+
+type Row = { id: string; name: string; checked: boolean; quantity?: number; unit?: string; tags?: string[] };
+const rows = async (id: string, sub = 'u1'): Promise<Row[]> => (await call('GET', `/lists/${id}`, sub)).json.items;
+
+describe('item amounts and tags on add (BR1.1 to BR1.3, BR4.1)', () => {
+  it('stores quantity, the standard unit and tags', async () => {
+    const l = await mk();
+    const res = await add(l.id, { name: 'Flour', quantity: 1.5, unit: 'litres', tags: [' Baking ', 'baking', 'Party'] });
+    expect(res.status).toBe(201);
+    expect(res.json.items[0]).toMatchObject({ name: 'Flour', quantity: 1.5, unit: 'l', tags: ['Baking', 'Party'] });
+  });
+  it('accepts the fields on each item of a batch and leaves plain items plain', async () => {
+    const l = await mk();
+    const res = await add(l.id, { items: [{ name: 'Eggs', quantity: 6 }, { name: 'Salt' }] });
+    expect(res.json.items[0]).toMatchObject({ name: 'Eggs', quantity: 6 });
+    expect(res.json.items[1]).not.toHaveProperty('quantity');
+    expect(res.json.items[1]).not.toHaveProperty('tags');
+  });
+  it.each([
+    ['quantity of 0', { quantity: 0 }],
+    ['quantity over 100000', { quantity: 100001 }],
+    ['quantity as text', { quantity: '5' }],
+    ['unknown unit', { quantity: 1, unit: 'furlong' }],
+    ['unit without quantity', { unit: 'kg' }],
+    ['sixth tag', { tags: ['a', 'b', 'c', 'd', 'e', 'f'] }],
+    ['31 character tag', { tags: ['x'.repeat(31)] }],
+    ['an unknown field', { colour: 'red' }],
+    ['an owner field', { owner: 'someone-else' }],
+  ])('refuses %s and saves nothing', async (_label, extra) => {
+    const l = await mk();
+    const res = await add(l.id, { name: 'Flour', ...extra });
+    expect(res.status).toBe(400);
+    expect((await call('GET', `/lists/${l.id}`, 'u1')).json.version).toBe(1);
+  });
+  it('refuses an owner field on the body of a batch', async () => {
+    const l = await mk();
+    expect((await add(l.id, { items: [{ name: 'A' }], owner: 'x' })).status).toBe(400);
+  });
+});
+
+describe('duplicate choice on add (BR2.2, BR2.3, NFR9.8)', () => {
+  it('skips a match when no choice is sent (older app)', async () => {
+    const l = await mk();
+    await add(l.id, { name: 'Flour', quantity: 100, unit: 'g' });
+    const res = await add(l.id, { name: ' flour ', quantity: 50, unit: 'g' });
+    expect(res.json.items).toHaveLength(1);
+    expect(res.json.items[0].quantity).toBe(100);
+  });
+  it('adds a separate row for separate', async () => {
+    const l = await mk();
+    await add(l.id, { name: 'Flour', quantity: 100, unit: 'g' });
+    const res = await add(l.id, { name: 'Flour', quantity: 50, unit: 'g', onDuplicate: 'separate' });
+    expect(res.json.items).toHaveLength(2);
+  });
+  it('adds the quantities onto the existing row for add-together and keeps its other fields', async () => {
+    const l = await mk();
+    await add(l.id, { name: 'Flour', category: 'Pantry', quantity: 100, unit: 'g', tags: ['baking'] });
+    const res = await add(l.id, { name: 'flour', quantity: 50, unit: 'g', tags: ['other'], onDuplicate: 'add-together' });
+    expect(res.status).toBe(201);
+    expect(res.json.items).toHaveLength(1);
+    expect(res.json.items[0]).toMatchObject({ name: 'Flour', category: 'Pantry', quantity: 150, unit: 'g', tags: ['baking'] });
+  });
+  it('adds together when both have a quantity and no unit', async () => {
+    const l = await mk();
+    await add(l.id, { name: 'Eggs', quantity: 6 });
+    const res = await add(l.id, { name: 'Eggs', quantity: 6, onDuplicate: 'add-together' });
+    expect(res.json.items[0].quantity).toBe(12);
+  });
+  it('refuses add-together for unlike units, a missing quantity and a sum over the ceiling', async () => {
+    const l = await mk();
+    await add(l.id, { name: 'Flour', quantity: 100, unit: 'g' });
+    expect((await add(l.id, { name: 'Flour', quantity: 1, unit: 'kg', onDuplicate: 'add-together' })).status).toBe(400);
+    expect((await add(l.id, { name: 'Flour', onDuplicate: 'add-together' })).status).toBe(400);
+    const l2 = await mk('u1', 'Big');
+    await add(l2.id, { name: 'Rice', quantity: 100000 });
+    expect((await add(l2.id, { name: 'Rice', quantity: 1, onDuplicate: 'add-together' })).status).toBe(400);
+    expect((await rows(l2.id))[0]!.quantity).toBe(100000);
+  });
+  it('refuses an unknown choice and ignores a choice when nothing matches', async () => {
+    const l = await mk();
+    expect((await add(l.id, { name: 'Milk', onDuplicate: 'merge' })).status).toBe(400);
+    expect((await add(l.id, { name: 'Milk', onDuplicate: 'add-together' })).json.items).toHaveLength(1);
+  });
+  it('applies one choice per item in a batch, in order', async () => {
+    const l = await mk();
+    await add(l.id, { items: [{ name: 'Flour', quantity: 1, unit: 'kg' }, { name: 'Eggs', quantity: 6 }] });
+    const res = await add(l.id, {
+      items: [
+        { name: 'flour', quantity: 2, unit: 'kg', onDuplicate: 'add-together' },
+        { name: 'eggs', quantity: 6, onDuplicate: 'separate' },
+        { name: 'Butter' },
+      ],
+    });
+    expect(res.json.items.map((i: Row) => [i.name, i.quantity])).toEqual([
+      ['Flour', 3],
+      ['Eggs', 6],
+      ['eggs', 6],
+      ['Butter', undefined],
+    ]);
+  });
+});
+
+describe('item change with the new fields (BR3.3, NFR9.7)', () => {
+  it('sets, keeps and clears fields', async () => {
+    const l = await mk();
+    const itemId = (await add(l.id, { name: 'Flour', quantity: 2, unit: 'kg', tags: ['a'] })).json.items[0].id;
+    const p = (body: unknown) => call('PATCH', `/lists/${l.id}/items/${itemId}`, 'u1', body);
+    expect((await p({ checked: true })).json.items[0]).toMatchObject({ quantity: 2, unit: 'kg', tags: ['a'] });
+    expect((await p({ quantity: 3, tags: ['b', 'B'] })).json.items[0]).toMatchObject({ quantity: 3, unit: 'kg', tags: ['b'] });
+    const cleared = (await p({ quantity: null, tags: [] })).json.items[0];
+    expect(cleared).not.toHaveProperty('quantity');
+    expect(cleared).not.toHaveProperty('unit');
+    expect(cleared).not.toHaveProperty('tags');
+  });
+  it('refuses a unit on an item with no quantity, a bad quantity and an unknown field', async () => {
+    const l = await mk();
+    const itemId = (await add(l.id, { name: 'Salt' })).json.items[0].id;
+    const p = (body: unknown) => call('PATCH', `/lists/${l.id}/items/${itemId}`, 'u1', body);
+    expect((await p({ unit: 'g' })).status).toBe(400);
+    expect((await p({ quantity: -2 })).status).toBe(400);
+    expect((await p({ shelf: 3 })).status).toBe(400);
+    expect((await call('GET', `/lists/${l.id}`, 'u1')).json.version).toBe(2);
+  });
+});
+
+describe('whole-list save keeps or clears the new fields (BR3.1, BR3.2, BR1.3)', () => {
+  const setup = async () => {
+    const l = await mk();
+    const saved = await add(l.id, { items: [{ name: 'Flour', quantity: 2, unit: 'kg', tags: ['a'] }, { name: 'Salt' }] });
+    return { id: l.id as string, items: saved.json.items as Row[], version: saved.json.version as number };
+  };
+  it('an older app save without the fields leaves them in place', async () => {
+    const { id, items, version } = await setup();
+    const old = items.map((i) => ({ id: i.id, name: i.name, category: 'Other', checked: i.checked }));
+    const res = await call('PUT', `/lists/${id}`, 'u1', { name: 'Weekly', version, items: old });
+    expect(res.status).toBe(200);
+    expect(res.json.items[0]).toMatchObject({ quantity: 2, unit: 'kg', tags: ['a'] });
+    expect(res.json.items[1]).not.toHaveProperty('quantity');
+  });
+  it('null clears, a value sets, and a new id has only what it carries', async () => {
+    const { id, items, version } = await setup();
+    const res = await call('PUT', `/lists/${id}`, 'u1', {
+      name: 'Weekly',
+      version,
+      items: [
+        { id: items[0]!.id, name: 'Flour', category: 'Other', checked: false, quantity: null, tags: ['z'] },
+        { id: items[1]!.id, name: 'Salt', category: 'Other', checked: false, quantity: 1, unit: 'tsp' },
+        { id: 'fresh', name: 'New', category: 'Other', checked: false },
+      ],
+    });
+    expect(res.json.items[0]).toMatchObject({ tags: ['z'] });
+    expect(res.json.items[0]).not.toHaveProperty('quantity');
+    expect(res.json.items[0]).not.toHaveProperty('unit');
+    expect(res.json.items[1]).toMatchObject({ quantity: 1, unit: 'tsp' });
+    expect(res.json.items[2]).not.toHaveProperty('quantity');
+  });
+  it('a stale version is still 409 and the stored list is untouched', async () => {
+    const { id, items, version } = await setup();
+    const res = await call('PUT', `/lists/${id}`, 'u1', { name: 'X', version: version - 1, items: [{ ...items[0], quantity: 9 }] });
+    expect(res.status).toBe(409);
+    const after = (await call('GET', `/lists/${id}`, 'u1')).json;
+    expect(after.version).toBe(version);
+    expect(after.items[0].quantity).toBe(2);
+  });
+  it('refuses a bad field, an unknown field and an owner field', async () => {
+    const { id, items, version } = await setup();
+    for (const extra of [{ quantity: 0 }, { unit: 'furlong' }, { tags: ['1', '2', '3', '4', '5', '6'] }, { shelf: 1 }, { owner: 'x' }]) {
+      const res = await call('PUT', `/lists/${id}`, 'u1', { name: 'W', version, items: [{ ...items[0], ...extra }] });
+      expect(res.status, JSON.stringify(extra)).toBe(400);
+    }
+    expect((await call('PUT', `/lists/${id}`, 'u1', { name: 'W', version, items: [], owner: 'x' })).status).toBe(400);
+  });
+  it('refuses a list that passes 350 KB once the new fields are counted', async () => {
+    const l = await mk();
+    const wide = '€'.repeat(100);
+    const items = Array.from({ length: 500 }, (_, i) => ({
+      id: `id${i}`.padEnd(100, 'x'),
+      name: wide,
+      category: wide,
+      checked: false,
+      tags: Array.from({ length: 5 }, (_t, t) => `${t}${'€'.repeat(29)}`),
+    }));
+    const res = await call('PUT', `/lists/${l.id}`, 'u1', { name: 'Big', version: 1, items });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('too_large');
+  });
+  it("another owner's list cannot be saved or changed with the new fields", async () => {
+    const { id, items, version } = await setup();
+    expect((await call('PUT', `/lists/${id}`, 'u2', { name: 'x', version, items: [{ ...items[0], quantity: 9 }] })).status).toBe(404);
+    expect((await call('PATCH', `/lists/${id}/items/${items[0]!.id}`, 'u2', { quantity: 9 })).status).toBe(404);
+    expect((await rows(id))[0]!.quantity).toBe(2);
+  });
+});

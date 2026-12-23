@@ -8,10 +8,12 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Subject, of, throwError } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { formatQuantity, listItemName, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
+import { formatQuantity, type Ingredient, type UnitMode } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { Recipe } from '../../core/api/api.types';
+import { DuplicateAskDialog } from '../lists/duplicate-ask-dialog';
 import { ListTarget } from '../lists/list-target';
+import { listItemFor } from './add-to-list-dialog';
 import { RecipeDetail } from './recipe-detail';
 import { TAB_MEMORY_KEY, TAB_MEMORY_STORAGE } from './tab-memory';
 import { TimerService, TIMER_ALERTS } from '../../core/timers/timer.service';
@@ -450,8 +452,8 @@ describe('RecipeDetail', () => {
       stubSnack();
       await chooseMode('imperial');
       await clickAdd(1);
-      expect(addItems).toHaveBeenLastCalledWith('L1', [{ name: listItemName(flour, 'imperial') }]);
-      expect(listItemName(flour, 'imperial')).not.toBe('flour (480 ml)');
+      expect(addItems).toHaveBeenLastCalledWith('L1', [listItemFor(flour, 'imperial')]);
+      expect(listItemFor(flour, 'imperial')).toEqual({ name: 'flour', quantity: 2, unit: 'cup' });
     });
 
     it('marks clear on a mode change from either control, and a round trip never brings them back', async () => {
@@ -735,12 +737,12 @@ describe('RecipeDetail', () => {
       expect(addBtn(1).getAttribute('aria-label')).toBe('Add salt to shopping list');
     });
 
-    it('posts exactly one item with the metric text, remembers the list, shows a check and snackbar', async () => {
+    it('posts exactly one item named for the ingredient with its metric quantity and unit, remembers the list, shows a check and snackbar', async () => {
       await setup();
       stubSnack();
       await click('.ingredients li:nth-child(1) .add-one');
       expect(addItems).toHaveBeenCalledTimes(1);
-      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour (480 ml)' }]);
+      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 480, unit: 'ml' }]);
       expect(remember).toHaveBeenCalledWith('L1');
       expect(snackOpen).toHaveBeenCalledWith('Added to Shopping', 'Undo', { duration: 5000 });
       expect(addBtn(0).textContent).toContain('✓');
@@ -752,7 +754,7 @@ describe('RecipeDetail', () => {
       stubSnack();
       await chooseMode('original');
       await click('.ingredients li:nth-child(1) .add-one');
-      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour (2 cups)' }]);
+      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 2, unit: 'cup' }]);
     });
 
     it('adds a to-taste ingredient by name only', async () => {
@@ -772,18 +774,77 @@ describe('RecipeDetail', () => {
       expect(addBtn(0).textContent).not.toContain('✓');
     });
 
-    it('merge onto an existing item: says Already on, offers no Undo, deletes nothing', async () => {
-      await setup();
-      stubSnack();
-      const same = { id: 'L1', name: 'Shopping', items: [{ id: 'old', name: 'flour (480 ml)' }], version: 1, updatedAt: '' };
-      getList.mockReturnValue(of(same));
-      addItems.mockReturnValue(of(same));
-      await click('.ingredients li:nth-child(1) .add-one');
-      expect(snackOpen).toHaveBeenCalledWith('Already on Shopping', 'OK', { duration: 5000 });
-      expect(snackOpen).not.toHaveBeenCalledWith(expect.anything(), 'Undo', expect.anything());
-      action.next();
-      await settle();
-      expect(deleteItem).not.toHaveBeenCalled();
+    describe('when the name is already on the list', () => {
+      const onList = { id: 'L1', name: 'Shopping', items: [{ id: 'old', name: 'Flour', category: 'Pantry', checked: false, quantity: 100, unit: 'ml' }], version: 1, updatedAt: '' };
+      const askWith = (answer: unknown) =>
+        jest.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({ afterClosed: () => of(answer) } as never);
+
+      it('asks the same duplicate question as the list, once, before adding anything', async () => {
+        await setup();
+        stubSnack();
+        getList.mockReturnValue(of(onList));
+        const open = askWith(undefined);
+        await click('.ingredients li:nth-child(1) .add-one');
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open.mock.calls[0][0]).toBe(DuplicateAskDialog);
+        expect((open.mock.calls[0][1] as { data: unknown }).data).toEqual({
+          matches: [{ key: 0, name: 'flour', existing: 'Flour 100 ml', incoming: 'flour 480 ml', canAddTogether: true }],
+        });
+      });
+
+      it('Cancel adds nothing and leaves the row unmarked', async () => {
+        await setup();
+        stubSnack();
+        getList.mockReturnValue(of(onList));
+        askWith(undefined);
+        await click('.ingredients li:nth-child(1) .add-one');
+        expect(addItems).not.toHaveBeenCalled();
+        expect(addBtn(0).textContent).not.toContain('✓');
+      });
+
+      it('Add together sends the amount with that choice, marks the row and offers no Undo', async () => {
+        await setup();
+        stubSnack();
+        getList.mockReturnValue(of(onList));
+        addItems.mockReturnValue(of({ ...onList, items: [{ ...onList.items[0], quantity: 580 }], version: 2 }));
+        askWith({ 0: 'add-together' });
+        await click('.ingredients li:nth-child(1) .add-one');
+        expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 480, unit: 'ml', onDuplicate: 'add-together' }]);
+        expect(snackOpen).toHaveBeenCalledWith('Added to the flour on Shopping', 'OK', { duration: 5000 });
+        expect(snackOpen).not.toHaveBeenCalledWith(expect.anything(), 'Undo', expect.anything());
+        expect(addBtn(0).textContent).toContain('✓');
+      });
+
+      it('Separate row sends the amount as its own row, with Undo', async () => {
+        await setup();
+        stubSnack();
+        getList.mockReturnValue(of(onList));
+        askWith({ 0: 'separate' });
+        await click('.ingredients li:nth-child(1) .add-one');
+        expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 480, unit: 'ml', onDuplicate: 'separate' }]);
+        expect(snackOpen).toHaveBeenCalledWith('Added to Shopping', 'Undo', { duration: 5000 });
+      });
+
+      it('if the server added nothing (the name arrived after the list was read), says so and leaves the row unmarked', async () => {
+        await setup();
+        stubSnack();
+        const same = { id: 'L1', name: 'Shopping', items: [{ id: 'old', name: 'milk' }], version: 1, updatedAt: '' };
+        addItems.mockReturnValue(of(same));
+        await click('.ingredients li:nth-child(1) .add-one');
+        expect(snackOpen).toHaveBeenCalledWith('flour is already on Shopping. Tap again to choose what to do.', 'OK', { duration: 5000 });
+        expect(snackOpen).not.toHaveBeenCalledWith(expect.anything(), 'Undo', expect.anything());
+        expect(addBtn(0).textContent).not.toContain('✓');
+      });
+
+      it('a checked item of that name is not a duplicate: adds without asking', async () => {
+        await setup();
+        stubSnack();
+        getList.mockReturnValue(of({ ...onList, items: [{ ...onList.items[0], checked: true }] }));
+        const open = askWith(undefined);
+        await click('.ingredients li:nth-child(1) .add-one');
+        expect(open).not.toHaveBeenCalled();
+        expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 480, unit: 'ml' }]);
+      });
     });
 
     it('check resets on servings change and on unit mode change', async () => {

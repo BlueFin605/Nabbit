@@ -46,6 +46,12 @@ namespace Infrastructure
             return hasPool ? (poolId.Trim(), domain.Trim()) : null;
         }
 
+        /// <summary>Custom-link scheme of the Android app. Its sign-in return is <c>{scheme}://callback</c>, its sign-out return <c>{scheme}://signout</c>.</summary>
+        public string AppScheme { get; set; } = "com.bluefin605.nabbit";
+
+        /// <summary>The Android app's web view origin (Capacitor secure scheme). Added beside the site origin for the API and image uploads only.</summary>
+        public const string AppWebViewOrigin = "https://localhost";
+
         public string ApiDomain => $"api.{Domain}";
         /// <summary>Cognito allows only 4 custom domains per (non-adjustable) account quota, so the hosted UI uses a Cognito prefix domain.</summary>
         public string AuthDomainPrefix => Name("auth");
@@ -87,6 +93,7 @@ namespace Infrastructure
                 ImportCodePath = Str("importCodePath", "../backend/dist/import"),
                 LlmModelId = Str("llmModelId", null),
                 YoutubeApiKeyParam = Str("youtubeApiKeyParam", null),
+                AppScheme = Str("appScheme", "com.bluefin605.nabbit"),
             };
             if (s.TryGetProperty("importReservedConcurrency", out var c) && c.ValueKind == JsonValueKind.Number)
                 cfg.ImportReservedConcurrency = c.GetInt32();

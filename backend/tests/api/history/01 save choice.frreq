@@ -1,0 +1,116 @@
+{
+    "id": "4aaee5f5-40df-48a6-b15a-dc2611eb2854",
+    "name": "01 save choice",
+    "verb": "put",
+    "protocol": "http",
+    "url": "{{baseUrl}}/history/choices",
+    "headers": [],
+    "parameters": [],
+    "body": {
+        "contentType": "application/json",
+        "body": "{\"item\":\"Whole Milk\",\"supermarket\":\"new-world\",\"productName\":\"Anchor Milk 2L\",\"productId\":\"P1\",\"packSize\":\"2L\"}"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [
+        {
+            "id": "3f65d226-39e2-4119-bb3e-8065cb6d55b9",
+            "name": "primary",
+            "parameters": [],
+            "headers": [],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 200,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"item\",\n    \"supermarket\",\n    \"productName\",\n    \"productId\",\n    \"confirmedAt\"\n  ],\n  \"properties\": {\n    \"item\": {\n      \"type\": \"string\"\n    },\n    \"supermarket\": {\n      \"enum\": [\n        \"new-world\",\n        \"paknsave\"\n      ]\n    },\n    \"productName\": {\n      \"type\": \"string\"\n    },\n    \"productId\": {\n      \"type\": \"string\"\n    },\n    \"confirmedAt\": {\n      \"type\": \"string\",\n      \"format\": \"date-time\"\n    }\n  }\n}"
+                }
+            }
+        },
+        {
+            "id": "121d90e8-d61e-4d46-9ba9-6fc5815e89ed",
+            "name": "replaces the earlier choice for the same item",
+            "parameters": [],
+            "headers": [],
+            "variables": [],
+            "secrets": [],
+            "authentication": {
+                "authentication": "inherit",
+                "awsSig": {
+                    "signUrl": false,
+                    "accessKey": "",
+                    "secretKey": "",
+                    "sessionToken": "",
+                    "awsRegion": "eu-central-1",
+                    "serviceName": ""
+                },
+                "basicAuth": {
+                    "userName": "",
+                    "password": ""
+                },
+                "bearerToken": {
+                    "token": ""
+                }
+            },
+            "validation": {
+                "type": "Body",
+                "headers": [],
+                "body": "JsonSchema",
+                "httpCode": 200,
+                "jsonSchema": {
+                    "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"item\",\n    \"supermarket\",\n    \"productName\",\n    \"productId\",\n    \"confirmedAt\"\n  ],\n  \"properties\": {\n    \"item\": {\n      \"type\": \"string\"\n    },\n    \"supermarket\": {\n      \"enum\": [\n        \"new-world\",\n        \"paknsave\"\n      ]\n    },\n    \"productName\": {\n      \"type\": \"string\"\n    },\n    \"productId\": {\n      \"const\": \"P2\"\n    },\n    \"confirmedAt\": {\n      \"type\": \"string\",\n      \"format\": \"date-time\"\n    }\n  }\n}"
+                }
+            },
+            "body": {
+                "contentType": "application/json",
+                "body": "{\"item\":\" whole  milk\",\"supermarket\":\"new-world\",\"productName\":\"Meadow Fresh 2L\",\"productId\":\"P2\"}"
+            }
+        }
+    ],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 200,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"item\",\n    \"supermarket\",\n    \"productName\",\n    \"productId\",\n    \"confirmedAt\"\n  ],\n  \"properties\": {\n    \"item\": {\n      \"type\": \"string\"\n    },\n    \"supermarket\": {\n      \"enum\": [\n        \"new-world\",\n        \"paknsave\"\n      ]\n    },\n    \"productName\": {\n      \"type\": \"string\"\n    },\n    \"productId\": {\n      \"type\": \"string\"\n    },\n    \"confirmedAt\": {\n      \"type\": \"string\",\n      \"format\": \"date-time\"\n    }\n  }\n}"
+        }
+    }
+}
