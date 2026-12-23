@@ -109,8 +109,8 @@ namespace Infrastructure.Stacks
                 {
                     Flows = new OAuthFlows { AuthorizationCodeGrant = true },
                     Scopes = new[] { OAuthScope.OPENID, OAuthScope.EMAIL, OAuthScope.PROFILE },
-                    CallbackUrls = new[] { $"{origin}/", $"{origin}/auth/callback", $"{origin}/callback" },
-                    LogoutUrls = new[] { $"{origin}/" },
+                    CallbackUrls = new[] { $"{origin}/", $"{origin}/auth/callback", $"{origin}/callback", $"{config.AppScheme}://callback" },
+                    LogoutUrls = new[] { $"{origin}/", $"{config.AppScheme}://signout" },
                 },
                 SupportedIdentityProviders = new[] { UserPoolClientIdentityProvider.COGNITO, UserPoolClientIdentityProvider.Custom("Google") },
             });
@@ -122,7 +122,7 @@ namespace Infrastructure.Stacks
             {
                 new CorsRule
                 {
-                    AllowedOrigins = new[] { origin },
+                    AllowedOrigins = new[] { origin, NabbitConfig.AppWebViewOrigin },
                     AllowedMethods = new[] { HttpMethods.POST },
                     AllowedHeaders = new[] { "*" },
                     MaxAge = 3000,
@@ -252,7 +252,7 @@ namespace Infrastructure.Stacks
                 DefaultDomainMapping = new Apigw.DomainMappingOptions { DomainName = apiDomain },
                 CorsPreflight = new Apigw.CorsPreflightOptions
                 {
-                    AllowOrigins = new[] { origin },
+                    AllowOrigins = new[] { origin, NabbitConfig.AppWebViewOrigin },
                     AllowCredentials = true,
                     AllowHeaders = new[] { "Authorization", "Content-Type" },
                     AllowMethods = new[]
@@ -263,6 +263,16 @@ namespace Infrastructure.Stacks
                     MaxAge = Duration.Hours(1),
                 },
             });
+            // API-wide throttle (all routes, imports included): 20 requests a second steady, burst 40. The HttpApi construct has
+            // no throttle option, so set the default stage's route settings through its underlying resource and keep the stage
+            // itself (it and the domain mapping are not replaced).
+            var defaultStage = (Apigw.CfnStage)Api.DefaultStage!.Node.DefaultChild!;
+            defaultStage.DefaultRouteSettings = new Apigw.CfnStage.RouteSettingsProperty
+            {
+                ThrottlingRateLimit = 20,
+                ThrottlingBurstLimit = 40,
+            };
+
             // Explicit proxy route (no OPTIONS) so every routed method carries the authorizer and OPTIONS falls through to CorsPreflight.
             Api.AddRoutes(new Apigw.AddRoutesOptions
             {

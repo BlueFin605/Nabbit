@@ -1,6 +1,6 @@
 import { createHash, webcrypto } from 'node:crypto';
 import { TextEncoder } from 'node:util';
-import { buildAuthorizeUrl, handleOAuthCallback, pkceChallenge } from './cognito-oauth';
+import { buildAuthorizeUrl, handleOAuthCallback, pkceChallenge, redirectToLogin } from './cognito-oauth';
 
 beforeAll(() => {
   // jsdom lacks WebCrypto and TextEncoder; use Node's.
@@ -33,5 +33,17 @@ describe('cognito-oauth (PKCE)', () => {
     sessionStorage.setItem('oauth_state', 'good');
     sessionStorage.setItem('oauth_code_verifier', 'v');
     await expect(handleOAuthCallback('code', 'bad')).rejects.toMatchObject({ code: 'state_mismatch' });
+  });
+
+  it('rejects a callback when the stored proof is missing (FR1.2.b)', async () => {
+    sessionStorage.setItem('oauth_state', 'good');
+    await expect(handleOAuthCallback('code', 'good')).rejects.toMatchObject({ code: 'state_mismatch' });
+  });
+
+  it('hands the address to the open function instead of the window (FR1.2.a)', async () => {
+    const open = jest.fn();
+    await redirectToLogin(open);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(new URL((open.mock.calls as string[][])[0][0]).pathname).toBe('/oauth2/authorize');
   });
 });

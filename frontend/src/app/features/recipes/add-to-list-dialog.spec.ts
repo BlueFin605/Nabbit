@@ -1,9 +1,10 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { of, throwError } from 'rxjs';
-import { scaleRecipeIngredients, type Ingredient } from '@nabbit/recipe-core';
+import { scaleRecipeIngredients, type Ingredient, type ListItem } from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
-import { AddToListDialog, LAST_LIST_KEY, listItemName, type AddToListData } from './add-to-list-dialog';
+import { DuplicateAskDialog } from '../lists/duplicate-ask-dialog';
+import { AddToListDialog, LAST_LIST_KEY, listItemFor, listItemName, type AddToListData } from './add-to-list-dialog';
 
 const flour: Ingredient = {
   id: 'i1',
@@ -35,10 +36,39 @@ describe('listItemName', () => {
   });
 });
 
+describe('listItemFor (BR1.5)', () => {
+  it('names the item for the ingredient alone with quantity and unit in their own fields', () => {
+    expect(listItemFor(flour, 'metric')).toEqual({ name: 'flour', quantity: 480, unit: 'ml' });
+    expect(listItemFor(flour, 'original')).toEqual({ name: 'flour', quantity: 2, unit: 'cup' });
+    expect(listItemFor(eggs, 'metric')).toEqual({ name: 'eggs', quantity: 2 });
+    expect(listItemFor(salt, 'metric')).toEqual({ name: 'salt' });
+  });
+
+  it('uses scaled amounts', () => {
+    const [six] = scaleRecipeIngredients([flour], 4, 6);
+    expect(listItemFor(six, 'metric')).toEqual({ name: 'flour', quantity: 720, unit: 'ml' });
+  });
+
+  it('keeps the amount in the name when a range or an unknown unit cannot be held in the fields', () => {
+    const range: Ingredient = { ...flour, quantityMax: 3, metric: undefined };
+    expect(listItemFor(range, 'original')).toEqual({ name: 'flour (2–3 cups)' });
+    const odd = { ...eggs, unit: 'furlong' } as unknown as Ingredient;
+    expect(listItemFor(odd, 'original')).toEqual({ name: 'eggs (2 furlong)' });
+  });
+
+  it('keeps the amount in the name when the quantity is outside the list limits', () => {
+    expect(listItemFor({ ...eggs, quantity: 200000 }, 'original').quantity).toBeUndefined();
+  });
+});
+
 describe('AddToListDialog', () => {
+  const openCall = () => dialogOpen.mock.calls[0] as [unknown, { data: { matches: unknown[] } }];
   let fixture: ComponentFixture<AddToListDialog>;
   let addItems: jest.Mock;
   let close: jest.Mock;
+  let listItems: ListItem[];
+  let dialogOpen: jest.Mock;
+  let askAnswer: unknown;
   const el = () => fixture.nativeElement as HTMLElement;
   const settle = async () => {
     await fixture.whenStable();
@@ -49,14 +79,28 @@ describe('AddToListDialog', () => {
   async function setup(addImpl: () => unknown = () => of({ id: 'l1', name: 'Shopping', items: [], version: 2 })) {
     addItems = jest.fn(addImpl);
     close = jest.fn();
+    listItems = [];
+    askAnswer = undefined;
+    dialogOpen = jest.fn(() => ({ afterClosed: () => of(askAnswer) }));
     const data: AddToListData = { ingredients: scaleRecipeIngredients([flour, salt, eggs], 4, 6), mode: 'metric' };
     TestBed.configureTestingModule({
       providers: [
-        { provide: ApiClient, useValue: { listLists: () => of(summaries), createList: jest.fn(), addItems } },
+        {
+          provide: ApiClient,
+          useValue: {
+            listLists: () => of(summaries),
+            createList: jest.fn(),
+            getList: jest.fn(() => of({ id: 'l1', name: 'Shopping', items: listItems, version: 1, updatedAt: '' })),
+            addItems,
+          },
+        },
+        { provide: MatDialog, useValue: { open: dialogOpen } },
         { provide: MAT_DIALOG_DATA, useValue: data },
         { provide: MatDialogRef, useValue: { close } },
       ],
     });
+    // The component imports MatDialogModule, which provides its own MatDialog; override it at the component.
+    TestBed.overrideComponent(AddToListDialog, { add: { providers: [{ provide: MatDialog, useValue: { open: dialogOpen } }] } });
     fixture = TestBed.createComponent(AddToListDialog);
     fixture.detectChanges();
     await settle();
@@ -75,7 +119,7 @@ describe('AddToListDialog', () => {
     await settle();
     el().querySelector<HTMLElement>('.confirm')?.click();
     await settle();
-    expect(addItems).toHaveBeenCalledWith('l1', [{ name: 'flour (720 ml)' }]);
+    expect(addItems).toHaveBeenCalledWith('l1', [{ name: 'flour', quantity: 720, unit: 'ml' }]);
     expect(close).toHaveBeenCalledWith({ listId: 'l1', listName: 'Shopping', count: 1 });
   });
 
@@ -85,7 +129,11 @@ describe('AddToListDialog', () => {
     await settle();
     el().querySelector<HTMLElement>('.confirm')?.click();
     await settle();
-    expect(addItems).toHaveBeenCalledWith('l1', [{ name: 'flour (720 ml)' }, { name: 'salt' }, { name: 'eggs (3)' }]);
+    expect(addItems).toHaveBeenCalledWith('l1', [
+      { name: 'flour', quantity: 720, unit: 'ml' },
+      { name: 'salt' },
+      { name: 'eggs', quantity: 3 },
+    ]);
   });
 
   it('defaults to the remembered list and remembers the one used', async () => {
@@ -95,6 +143,50 @@ describe('AddToListDialog', () => {
     await settle();
     expect(addItems).toHaveBeenCalledWith('l2', expect.any(Array));
     expect(localStorage.getItem(LAST_LIST_KEY)).toBe('l2');
+  });
+
+  it('asks once for all matches with unchecked items and sends one choice per item', async () => {
+    await setup();
+    listItems = [
+      { id: 'x', name: 'Flour', category: 'Pantry', checked: false, quantity: 100, unit: 'ml' },
+      { id: 'y', name: 'EGGS', category: 'Dairy', checked: false, quantity: 1, unit: 'kg' },
+      { id: 'z', name: 'salt', category: 'Pantry', checked: true },
+    ];
+    askAnswer = { 0: 'add-together', 2: 'separate' };
+    boxes()[1].click(); // tick the to-taste salt: it matches only a checked item, so it is not asked about
+    await settle();
+    el().querySelector<HTMLElement>('.confirm')?.click();
+    await settle();
+    expect(dialogOpen).toHaveBeenCalledTimes(1);
+    expect(openCall()[0]).toBe(DuplicateAskDialog);
+    expect(openCall()[1].data.matches).toEqual([
+      { key: 0, name: 'flour', existing: 'Flour 100 ml', incoming: 'flour 720 ml', canAddTogether: true },
+      { key: 2, name: 'eggs', existing: 'EGGS 1 kg', incoming: 'eggs 3', canAddTogether: false },
+    ]);
+    expect(addItems).toHaveBeenCalledWith('l1', [
+      { name: 'flour', quantity: 720, unit: 'ml', onDuplicate: 'add-together' },
+      { name: 'salt' },
+      { name: 'eggs', quantity: 3, onDuplicate: 'separate' },
+    ]);
+  });
+
+  it('adds nothing and stays open when the ask is cancelled', async () => {
+    await setup();
+    listItems = [{ id: 'x', name: 'flour', category: 'Pantry', checked: false }];
+    askAnswer = undefined;
+    el().querySelector<HTMLElement>('.confirm')?.click();
+    await settle();
+    expect(addItems).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(el().querySelector<HTMLButtonElement>('.confirm')?.disabled).toBe(false);
+  });
+
+  it('does not ask when nothing matches', async () => {
+    await setup();
+    el().querySelector<HTMLElement>('.confirm')?.click();
+    await settle();
+    expect(dialogOpen).not.toHaveBeenCalled();
+    expect(addItems).toHaveBeenCalledTimes(1);
   });
 
   it('stays open and shows the error on failure', async () => {

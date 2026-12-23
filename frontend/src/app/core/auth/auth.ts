@@ -1,7 +1,9 @@
 import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
 import { CognitoUser, type CognitoUserSession } from 'amazon-cognito-identity-js';
 import { environment } from '../../../environments/environment';
+import { LAST_LIST_KEY } from '../../features/lists/list-target';
 import { USER_POOL } from './cognito-config';
+import { flowStorage } from './flow-storage';
 import { buildLogoutUrl, handleOAuthCallback, redirectToLogin as cognitoRedirectToLogin } from './cognito-oauth';
 
 export interface AuthUser {
@@ -15,8 +17,11 @@ const ACCESS_TOKEN_KEY = 'accessToken';
 const RETURN_URL_KEY = 'auth_return_url';
 const SIGNED_OUT_KEY = 'nabbit.signedOut';
 
-/** Full-page navigation; injectable so tests can observe the Hosted UI logout redirect. */
-export const BROWSER_NAVIGATE = new InjectionToken<(url: string) => void>('BROWSER_NAVIGATE', {
+/**
+ * Hands an address to the browser: a full-page navigation on the web; the app provides a function that opens the
+ * phone's browser instead. Injectable so tests can observe the Hosted UI redirects.
+ */
+export const BROWSER_NAVIGATE = new InjectionToken<(url: string) => unknown>('BROWSER_NAVIGATE', {
   providedIn: 'root',
   factory: () => (url: string) => window.location.assign(url),
 });
@@ -117,7 +122,9 @@ export class Auth {
     const cognitoUser = this.userPool.getCurrentUser();
     if (cognitoUser) cognitoUser.signOut();
     this.clearTokens();
-    sessionStorage.removeItem(RETURN_URL_KEY);
+    flowStorage().removeItem(RETURN_URL_KEY);
+    // App only: the cached list choice is Nabbit data too, so it goes with the tokens (NFR10.2).
+    if (environment.nativeApp) localStorage.removeItem(LAST_LIST_KEY);
     this._user.set(null);
   }
 
@@ -129,20 +136,25 @@ export class Auth {
   logout(): boolean {
     this.signOut();
     try {
-      sessionStorage.setItem(SIGNED_OUT_KEY, '1');
+      flowStorage().setItem(SIGNED_OUT_KEY, '1');
     } catch {
       /* storage unavailable: worst case the sign-in page auto-redirects */
     }
     if (environment.disableAuth) return false;
-    this.navigate(buildLogoutUrl());
+    // Local state is already cleared above, so a failed hand-off to the browser still leaves the user signed out.
+    try {
+      void Promise.resolve(this.navigate(buildLogoutUrl())).catch(() => undefined);
+    } catch {
+      /* the browser could not be opened; the user is signed out locally */
+    }
     return true;
   }
 
   /** True once if the user just signed out explicitly (consumed on read), so /signin waits for a tap. */
   takeSignedOutFlag(): boolean {
     try {
-      const v = sessionStorage.getItem(SIGNED_OUT_KEY) === '1';
-      sessionStorage.removeItem(SIGNED_OUT_KEY);
+      const v = flowStorage().getItem(SIGNED_OUT_KEY) === '1';
+      flowStorage().removeItem(SIGNED_OUT_KEY);
       return v;
     } catch {
       return false;
@@ -151,13 +163,13 @@ export class Auth {
 
   /** Remembers where the user was heading so the OAuth callback can send them back (e.g. a share-target URL). */
   rememberReturnUrl(url: string): void {
-    sessionStorage.setItem(RETURN_URL_KEY, url);
+    flowStorage().setItem(RETURN_URL_KEY, url);
   }
 
   /** The remembered return URL, consumed on read; falls back to /recipes. */
   takeReturnUrl(): string {
-    const url = sessionStorage.getItem(RETURN_URL_KEY);
-    sessionStorage.removeItem(RETURN_URL_KEY);
+    const url = flowStorage().getItem(RETURN_URL_KEY);
+    flowStorage().removeItem(RETURN_URL_KEY);
     return url && url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/callback') ? url : '/recipes';
   }
 
@@ -170,7 +182,7 @@ export class Auth {
       this._user.set(MOCK_USER);
       return Promise.resolve();
     }
-    return cognitoRedirectToLogin();
+    return cognitoRedirectToLogin(this.navigate);
   }
 
   getIdToken(): string | null {

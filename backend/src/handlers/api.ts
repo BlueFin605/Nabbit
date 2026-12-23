@@ -3,6 +3,7 @@
 import '../routes/recipes.js';
 import '../routes/images.js';
 import '../routes/lists.js';
+import '../routes/history.js';
 // Deliberately NOT importing routes/import: POST /recipes/import lives only in handlers/import.ts (capped Lambda)
 // and, for local dev, local.ts. This bundle must never be able to run imports.
 

@@ -34,6 +34,18 @@
               "outputHashing": "all",
               "serviceWorker": "ngsw-config.json"
             },
+            "app": {
+              "outputPath": "dist-app",
+              "fileReplacements": [
+                { "replace": "src/environments/environment.ts", "with": "src/environments/environment.app.ts" },
+                { "replace": "src/app/native-providers.ts", "with": "src/app/native-providers.app.ts" }
+              ],
+              "budgets": [
+                { "type": "initial", "maximumWarning": "750kB", "maximumError": "1MB" },
+                { "type": "anyComponentStyle", "maximumWarning": "4kB", "maximumError": "8kB" }
+              ],
+              "outputHashing": "all"
+            },
             "development": { "optimization": false, "extractLicenses": false, "sourceMap": true },
             "e2e": {
               "optimization": false,

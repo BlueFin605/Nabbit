@@ -1,12 +1,21 @@
 import { Component, computed, inject, signal, type OnInit } from '@angular/core';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
-import { formatQuantity, type Ingredient } from '@nabbit/recipe-core';
+import {
+  canAddTogether,
+  findDuplicate,
+  formatQuantity,
+  itemDisplayText,
+  parseQuantity,
+  parseUnit,
+  type Ingredient,
+} from '@nabbit/recipe-core';
 import { ApiClient } from '../../core/api/api-client';
 import type { ListSummary, NewListItem } from '../../core/api/api.types';
+import { DuplicateAskDialog, type DuplicateAnswer, type DuplicateMatch } from '../lists/duplicate-ask-dialog';
 import { DEFAULT_LIST_NAME, LAST_LIST_KEY, ListTarget } from '../lists/list-target';
 
 export { LAST_LIST_KEY, DEFAULT_LIST_NAME };
@@ -24,15 +33,30 @@ export interface AddToListResult {
 }
 
 /**
- * The list item name for an ingredient: the bare name, plus the scaled quantity text in a suffix
- * only when there is one, e.g. "flour (480 ml)". Category is left to the server's item memory.
- * Quantity text comes from recipe-core's formatQuantity with the name blanked, so scaling and
- * unit formatting are not reimplemented here.
+ * The list item name for an ingredient when its amount cannot go in its own fields: the bare name, plus the
+ * scaled quantity text in a suffix only when there is one, e.g. "flour (480 ml)". Quantity text comes from
+ * recipe-core's formatQuantity with the name blanked, so scaling and unit formatting are not reimplemented here.
  */
 export function listItemName(i: Ingredient, mode: 'metric' | 'original'): string {
   const raw = i.quantity === null ? '' : formatQuantity({ ...i, name: '', scalable: true }, mode).trim();
   const qty = raw === 'a pinch of' ? 'a pinch' : raw;
   return qty ? `${i.name} (${qty})` : i.name;
+}
+
+/**
+ * The list item for an ingredient: named for the ingredient alone, with the (scaled) quantity and unit in their own
+ * fields. When the amount cannot be held that way (a range, a unit the list does not know, a quantity outside the
+ * list's limits) no quantity or unit is set and the amount stays in the name, so nothing is lost.
+ * Category is left to the server's item memory.
+ */
+export function listItemFor(i: Ingredient, mode: 'metric' | 'original'): NewListItem {
+  if (i.quantity === null) return { name: i.name };
+  const useMetric = mode === 'metric' && i.metric !== undefined;
+  const amount = useMetric ? { quantity: i.metric!.quantity, unit: i.metric!.unit as string } : { quantity: i.quantity, unit: i.unit as string };
+  const quantity = parseQuantity(Number(amount.quantity.toFixed(3)));
+  const unit = amount.unit === '' ? undefined : parseUnit(amount.unit);
+  if (i.quantityMax !== undefined || !quantity.ok || (unit !== undefined && !unit.ok)) return { name: listItemName(i, mode) };
+  return { name: i.name, quantity: quantity.value, ...(unit?.ok ? { unit: unit.value } : {}) };
 }
 
 /** Pick a list and tick the (scaled) ingredients to add; one batch POST on confirm. */
@@ -86,6 +110,7 @@ export class AddToListDialog implements OnInit {
   private readonly target = inject(ListTarget);
   private readonly ref = inject<MatDialogRef<AddToListDialog, AddToListResult>>(MatDialogRef);
   private readonly data = inject<AddToListData>(MAT_DIALOG_DATA);
+  private readonly dialog = inject(MatDialog);
 
   protected readonly status = signal<'loading' | 'error' | 'ok'>('loading');
   protected readonly lists = signal<ListSummary[]>([]);
@@ -100,7 +125,7 @@ export class AddToListDialog implements OnInit {
   protected readonly rows = computed(() =>
     this.data.ingredients.map((i) => ({
       id: i.id,
-      name: listItemName(i, this.data.mode),
+      item: listItemFor(i, this.data.mode),
       label: formatQuantity(i, this.data.mode),
       ticked: !this.off().has(i.id),
     })),
@@ -147,9 +172,44 @@ export class AddToListDialog implements OnInit {
     if (!listId || !this.canConfirm()) return;
     const items: NewListItem[] = this.rows()
       .filter((r) => r.ticked)
-      .map((r) => ({ name: r.name }));
+      .map((r) => r.item);
     this.saving.set(true);
     this.error.set(null);
+    const fail = () => {
+      this.saving.set(false);
+      this.error.set("Couldn't add these to the list. Try again.");
+    };
+    // Look at the list first: items that match an unchecked item are asked about once, together.
+    this.api.getList(listId).subscribe({
+      next: (current) => {
+        const matches: DuplicateMatch[] = [];
+        items.forEach((item, key) => {
+          const dup = findDuplicate(current.items, item.name);
+          if (dup) matches.push({ key, name: item.name, existing: itemDisplayText(dup), incoming: itemDisplayText(item), canAddTogether: canAddTogether(dup, item) });
+        });
+        if (matches.length === 0) {
+          this.send(listId, items);
+          return;
+        }
+        this.dialog
+          .open<DuplicateAskDialog, { matches: DuplicateMatch[] }, DuplicateAnswer>(DuplicateAskDialog, { data: { matches } })
+          .afterClosed()
+          .subscribe((answer) => {
+            if (!answer) {
+              this.saving.set(false); // Cancel changes nothing; stay here
+              return;
+            }
+            this.send(
+              listId,
+              items.map((item, key) => (answer[key] ? { ...item, onDuplicate: answer[key] } : item)),
+            );
+          });
+      },
+      error: fail,
+    });
+  }
+
+  private send(listId: string, items: NewListItem[]): void {
     this.api.addItems(listId, items).subscribe({
       next: (list) => {
         this.target.remember(listId);

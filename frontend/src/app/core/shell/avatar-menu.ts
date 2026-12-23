@@ -13,6 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { Auth } from '../auth/auth';
 
 /** First letter (uppercased) of the display name, else the email, else '?'. */
@@ -102,6 +103,12 @@ let nextAvatarMenuId = 0;
         </div>
         <div role="menu" [id]="menuId" [attr.aria-labelledby]="triggerId">
           <a role="menuitem" class="menu-item help-link" routerLink="/help">Help</a>
+          @if (showSupermarkets) {
+            <a role="menuitem" class="menu-item supermarkets-link" routerLink="/supermarkets" data-testid="supermarkets-link">Supermarkets</a>
+          }
+          @if (showAbout) {
+            <a role="menuitem" class="menu-item about-link" routerLink="/about" data-testid="about-link">About the app</a>
+          }
           <button #signOutItem type="button" role="menuitem" class="signout" (click)="onSignOut()">Sign out</button>
         </div>
       </div>
@@ -110,6 +117,10 @@ let nextAvatarMenuId = 0;
 })
 export class AvatarMenu {
   protected readonly auth = inject(Auth);
+  /** "About the app" is offered only inside the Android app. */
+  protected readonly showAbout = !!environment.nativeApp;
+  /** "Supermarkets" (sign-in to New World and Pak'nSave) is offered only inside the Android app (D11). */
+  protected readonly showSupermarkets = !!environment.nativeApp;
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
 

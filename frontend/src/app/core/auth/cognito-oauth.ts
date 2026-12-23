@@ -5,6 +5,7 @@ import {
   CognitoUserSession,
 } from 'amazon-cognito-identity-js';
 import { environment } from '../../../environments/environment';
+import { flowStorage } from './flow-storage';
 
 export type OAuthErrorCode = 'config_missing' | 'state_mismatch' | 'token_exchange_failed' | 'missing_tokens';
 
@@ -41,7 +42,7 @@ function assertConfigured(): { domain: string; clientId: string; redirectUri: st
 
 /**
  * Builds the Cognito Hosted UI /oauth2/authorize URL (authorization-code + PKCE S256). The CSRF `state` and the
- * PKCE verifier are kept in sessionStorage until the callback. Separate from {@link redirectToLogin} so it can
+ * PKCE verifier are kept (sessionStorage; localStorage in the app, see flowStorage) until the callback. Separate from {@link redirectToLogin} so it can
  * be tested without triggering jsdom navigation.
  */
 export async function buildAuthorizeUrl(): Promise<string> {
@@ -49,8 +50,9 @@ export async function buildAuthorizeUrl(): Promise<string> {
 
   const state = randomString(32);
   const verifier = randomString(64);
-  sessionStorage.setItem(STATE_KEY, state);
-  sessionStorage.setItem(VERIFIER_KEY, verifier);
+  const storage = flowStorage();
+  storage.setItem(STATE_KEY, state);
+  storage.setItem(VERIFIER_KEY, verifier);
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -66,27 +68,31 @@ export async function buildAuthorizeUrl(): Promise<string> {
 }
 
 /**
- * Builds the Cognito Hosted UI /logout URL. `logout_uri` must be one of the app client's allowed LogoutUrls;
- * the CDK allows `{origin}/` only, so that is what we send.
+ * Builds the Cognito Hosted UI /logout URL. `logout_uri` must be one of the app client's allowed LogoutUrls.
+ * The web build sends `{origin}/`; the Android app sends its sign-out custom link from the app configuration
+ * (the page's own origin there would be https://localhost).
  */
 export function buildLogoutUrl(origin: string = window.location.origin): string {
   const { domain, clientId } = assertConfigured();
-  const params = new URLSearchParams({ client_id: clientId, logout_uri: `${origin}/` });
+  const logoutUri = environment.nativeApp?.logoutUri ?? `${origin}/`;
+  const params = new URLSearchParams({ client_id: clientId, logout_uri: logoutUri });
   return `https://${domain}/logout?${params.toString()}`;
 }
 
-export async function redirectToLogin(): Promise<void> {
-  window.location.href = await buildAuthorizeUrl();
+/** Sends the user to the Hosted UI. `open` hands the address to the phone's browser in the app; the web build navigates the page. */
+export async function redirectToLogin(open: (url: string) => unknown = (url) => window.location.assign(url)): Promise<void> {
+  await open(await buildAuthorizeUrl());
 }
 
 export async function handleOAuthCallback(code: string, state: string): Promise<AuthResult> {
-  const savedState = sessionStorage.getItem(STATE_KEY);
-  const verifier = sessionStorage.getItem(VERIFIER_KEY);
+  const storage = flowStorage();
+  const savedState = storage.getItem(STATE_KEY);
+  const verifier = storage.getItem(VERIFIER_KEY);
   if (!savedState || state !== savedState || !verifier) {
     throw new OAuthError('state_mismatch', 'State mismatch. Possible CSRF attack.');
   }
-  sessionStorage.removeItem(STATE_KEY);
-  sessionStorage.removeItem(VERIFIER_KEY);
+  storage.removeItem(STATE_KEY);
+  storage.removeItem(VERIFIER_KEY);
 
   const { domain, clientId, redirectUri } = assertConfigured();
 

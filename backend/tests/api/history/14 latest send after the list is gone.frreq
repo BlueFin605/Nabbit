@@ -1,0 +1,47 @@
+{
+    "id": "5e93ce9c-24f5-450e-90a0-c3547d21a92f",
+    "name": "14 latest send after the list is gone",
+    "verb": "get",
+    "protocol": "http",
+    "url": "{{baseUrl}}/lists/{{sendListId}}/sends/latest",
+    "headers": [],
+    "parameters": [
+        {
+            "key": "supermarket",
+            "value": "new-world",
+            "active": true,
+            "id": "7f16faf1-2ccb-4195-a27f-cfc93a0f0061"
+        }
+    ],
+    "body": {
+        "contentType": "none"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 404,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"error\"\n  ],\n  \"properties\": {\n    \"error\": {\n      \"const\": \"not_found\"\n    }\n  }\n}"
+        }
+    }
+}

@@ -46,6 +46,7 @@ describe('Lists', () => {
       patchItem: jest.fn(() => of(mkList(items, 2))),
       deleteItem: jest.fn(() => of(mkList(items, 2))),
       suggestItems: jest.fn(() => of([{ name: 'Cheese', category: 'Dairy' }])),
+      notSent: jest.fn(() => of({})),
       ...overrides,
     };
     TestBed.configureTestingModule({
@@ -116,7 +117,7 @@ describe('Lists', () => {
     expect(api['deleteItem']).toHaveBeenCalledWith('L1', 'c');
     expect(snackOpen).toHaveBeenCalledWith('Deleted', 'Undo', { duration: UNDO_MS });
     undo$.next();
-    expect(api['addItems']).toHaveBeenCalledWith('L1', [{ name: 'Apples', category: 'Produce' }]);
+    expect(api['addItems']).toHaveBeenCalledWith('L1', [{ name: 'Apples', category: 'Produce', onDuplicate: 'separate' }]);
   });
 
   it('a toggle that fails because a double-tap already deleted the item does not replace the Undo snackbar', async () => {

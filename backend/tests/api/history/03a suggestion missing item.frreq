@@ -1,0 +1,47 @@
+{
+    "id": "91020955-d574-4252-8c70-7efffb594fec",
+    "name": "03a suggestion missing item",
+    "verb": "get",
+    "protocol": "http",
+    "url": "{{baseUrl}}/history/choices/suggestion",
+    "headers": [],
+    "parameters": [
+        {
+            "key": "supermarket",
+            "value": "new-world",
+            "active": true,
+            "id": "433e1b21-989a-4433-9cd3-910161989efe"
+        }
+    ],
+    "body": {
+        "contentType": "none"
+    },
+    "authentication": {
+        "authentication": "inherit",
+        "awsSig": {
+            "signUrl": false,
+            "accessKey": "",
+            "secretKey": "",
+            "sessionToken": "",
+            "awsRegion": "eu-central-1",
+            "serviceName": ""
+        },
+        "basicAuth": {
+            "userName": "",
+            "password": ""
+        },
+        "bearerToken": {
+            "token": ""
+        }
+    },
+    "runs": [],
+    "validation": {
+        "type": "Body",
+        "headers": [],
+        "body": "JsonSchema",
+        "httpCode": 400,
+        "jsonSchema": {
+            "schema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"error\"\n  ],\n  \"properties\": {\n    \"error\": {\n      \"const\": \"validation\"\n    }\n  }\n}"
+        }
+    }
+}

@@ -11,12 +11,31 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { CATEGORIES, type ListItem } from '@nabbit/recipe-core';
+import {
+  CATEGORIES,
+  addTogether,
+  canAddTogether,
+  findDuplicate,
+  itemDisplayText,
+  type ListItem,
+} from '@nabbit/recipe-core';
 import { Observable, Subject, catchError, debounceTime, of, retry, switchMap, throwError } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
-import type { ItemSuggestion, ListSummary, ShoppingList } from '../../core/api/api.types';
+import type {
+  ItemPatch,
+  ItemSuggestion,
+  ListSummary,
+  NewListItem,
+  NotSent,
+  ShoppingList,
+  SupermarketId,
+} from '../../core/api/api.types';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
+import { DuplicateAskDialog, type DuplicateAnswer, type DuplicateMatch } from './duplicate-ask-dialog';
+import { EntrySlot } from './entry-slot';
+import { ItemFormDialog, type ItemFormData, type ItemFormResult } from './item-form-dialog';
 import { DEFAULT_LIST_NAME, ListTarget } from './list-target';
+import { TagFilter } from './tag-filter';
 
 export const SUGGEST_DEBOUNCE_MS = 250;
 export const DOUBLE_TAP_MS = 300;
@@ -53,10 +72,41 @@ interface Group {
 
 const isConflict = (e: unknown): boolean => e instanceof HttpErrorResponse && e.status === 409;
 
+const SUPERMARKET_NAMES: Record<SupermarketId, string> = { 'new-world': 'New World', paknsave: "Pak'nSave" };
+
+/** The amount and tag fields of an item, for sending it again (Undo) with nothing lost. */
+const amountFields = (i: Pick<ListItem, 'quantity' | 'unit' | 'tags'>): Pick<NewListItem, 'quantity' | 'unit' | 'tags'> => ({
+  ...(i.quantity !== undefined ? { quantity: i.quantity } : {}),
+  ...(i.unit !== undefined ? { unit: i.unit } : {}),
+  ...(i.tags !== undefined && i.tags.length > 0 ? { tags: i.tags } : {}),
+});
+
+/** The item as it will be once `patch` is applied (null clears; clearing the quantity clears the unit). */
+export function applyPatch(item: ListItem, patch: ItemPatch): ListItem {
+  const { quantity: q0, unit: u0, tags: t0, ...base } = item;
+  const quantity = patch.quantity === undefined ? q0 : (patch.quantity ?? undefined);
+  const unit = patch.quantity === null ? undefined : patch.unit === undefined ? u0 : (patch.unit ?? undefined);
+  const tags = patch.tags === undefined ? t0 : patch.tags && patch.tags.length > 0 ? patch.tags : undefined;
+  return {
+    ...base,
+    ...(patch.checked !== undefined ? { checked: patch.checked } : {}),
+    ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.category !== undefined ? { category: patch.category } : {}),
+    ...(quantity !== undefined ? { quantity } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+    ...(tags !== undefined ? { tags } : {}),
+  };
+}
+
+const sameTags = (a: string[] | undefined, b: string[]): boolean => {
+  const x = a ?? [];
+  return x.length === b.length && x.every((t, i) => t === b[i]);
+};
+
 /** Shopping lists: aisles-grouped items, tap to check, double-tap to delete, quick add with autocomplete. */
 @Component({
   selector: 'app-lists',
-  imports: [MatAutocompleteModule, MatButtonModule, MatFormFieldModule, MatInputModule],
+  imports: [MatAutocompleteModule, MatButtonModule, MatFormFieldModule, MatInputModule, TagFilter, EntrySlot],
   styles: `
     :host { display: block; padding-bottom: 32px; }
     .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
@@ -65,7 +115,15 @@ const isConflict = (e: unknown): boolean => e instanceof HttpErrorResponse && e.
     .name-form { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
     .name-form mat-form-field { flex: 1; }
     .quick { position: sticky; top: calc(var(--top-bar-h) + var(--timer-banner-h, 0px)); z-index: 2; background: var(--mat-sys-surface, #fff); padding: 8px 0; }
-    .quick mat-form-field { width: 100%; }
+    .quick { display: flex; gap: 8px; align-items: center; }
+    .quick mat-form-field { flex: 1; }
+    .quick .details { min-height: 44px; flex: none; }
+    li { display: flex; align-items: stretch; }
+    li .item { flex: 1; min-width: 0; }
+    li .edit { flex: none; min-width: 48px; min-height: 56px; }
+    .item .text { display: flex; flex-direction: column; min-width: 0; }
+    .item .meta { font-size: 0.8rem; opacity: 0.8; }
+    .item .not-sent { font-weight: 600; }
     h2.aisle { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; margin: 16px 0 4px; opacity: 0.7; }
     ul { list-style: none; margin: 0; padding: 0; }
     .item {
@@ -135,10 +193,19 @@ const isConflict = (e: unknown): boolean => e instanceof HttpErrorResponse && e.
               }
             </mat-autocomplete>
           </mat-form-field>
+          <button mat-stroked-button type="button" class="details" data-testid="add-details" (click)="addWithDetails()">
+            Add with details
+          </button>
         </div>
 
+        <app-entry-slot [listId]="l.id" [itemCount]="l.items.length" [uncheckedCount]="uncheckedCount()" />
+
         @if (l.items.length === 0) {
-          <p class="state empty">Nothing on this list yet</p>
+          <p class="state empty" data-testid="empty-list">No items yet</p>
+        }
+        <app-tag-filter [tags]="tagsInUse()" [selected]="tagFilter()" (selectedChange)="tagFilter.set($event)" />
+        @if (tagFilter() && groups().length === 0) {
+          <p class="state no-tag-match" data-testid="no-tag-match" role="status">No items have that tag</p>
         }
         @for (g of groups(); track g.category) {
           <section class="aisle-group">
@@ -160,7 +227,22 @@ const isConflict = (e: unknown): boolean => e instanceof HttpErrorResponse && e.
                     (contextmenu)="$event.preventDefault()"
                   >
                     <span class="box" aria-hidden="true">{{ it.checked ? '✓' : '' }}</span>
-                    <span class="label">{{ it.name }}</span>
+                    <span class="text">
+                      <span class="label">{{ display(it) }}</span>
+                      @if (it.tags?.length || markFor(it)) {
+                        <span class="meta">
+                          @if (it.tags?.length) {
+                            <span class="item-tags">{{ it.tags!.join(', ') }}</span>
+                          }
+                          @if (markFor(it); as m) {
+                            <span class="not-sent" data-testid="not-sent">{{ m }}</span>
+                          }
+                        </span>
+                      }
+                    </span>
+                  </button>
+                  <button mat-button type="button" class="edit" data-testid="edit-item" [attr.aria-label]="'Edit ' + it.name" (click)="edit(it)">
+                    Edit
                   </button>
                 </li>
               }
@@ -187,9 +269,23 @@ export class Lists implements OnInit {
   protected readonly nameMode = signal<'new' | 'rename' | null>(null);
   protected readonly nameDraft = signal('');
 
+  /** The tag chosen on the filter chips; screen-only, never saved. */
+  protected readonly tagFilter = signal<string | null>(null);
+  /** Item ids left off the latest send to each supermarket, as the server worked them out. Never stored on an item. */
+  protected readonly notSent = signal<NotSent>({});
+
+  /** Each tag in use on the open list once (ignoring case), as first typed, in order of first use. */
+  protected readonly tagsInUse = computed<string[]>(() => {
+    const seen = new Map<string, string>();
+    for (const i of this.list()?.items ?? []) for (const t of i.tags ?? []) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+    return [...seen.values()];
+  });
+  protected readonly uncheckedCount = computed(() => (this.list()?.items ?? []).filter((i) => !i.checked).length);
+
   /** Items grouped by aisle in CATEGORIES order (unknown categories last); unchecked first, checked struck to the bottom. */
   protected readonly groups = computed<Group[]>(() => {
-    const items = this.list()?.items ?? [];
+    const filter = this.tagFilter()?.toLowerCase();
+    const items = (this.list()?.items ?? []).filter((i) => !filter || (i.tags ?? []).some((t) => t.toLowerCase() === filter));
     const known: readonly string[] = CATEGORIES;
     const extra = [...new Set(items.map((i) => i.category).filter((c) => !known.includes(c)))];
     return [...known, ...extra]
@@ -253,10 +349,34 @@ export class Lists implements OnInit {
     this.api.getList(id).subscribe({
       next: (l) => {
         this.list.set(l);
+        this.tagFilter.set(null);
         this.target.remember(l.id);
+        this.loadNotSent(l.id);
       },
       error: () => this.fail("Couldn't open that list"),
     });
+  }
+
+  /** The "Not sent" marks come from the server each time a list is shown; a failure just shows no marks. */
+  private loadNotSent(listId: string): void {
+    this.notSent.set({});
+    this.api.notSent(listId).subscribe({
+      next: (n) => this.notSent.set(n),
+      error: () => this.notSent.set({}),
+    });
+  }
+
+  protected display(item: ListItem): string {
+    return itemDisplayText(item);
+  }
+
+  /** "Not sent to New World" when the item was left off the latest send and is still unchecked; otherwise nothing. */
+  protected markFor(item: ListItem): string | null {
+    if (item.checked) return null;
+    const names = (Object.entries(this.notSent()) as [SupermarketId, string[]][])
+      .filter(([, ids]) => ids.includes(item.id))
+      .map(([s]) => SUPERMARKET_NAMES[s]);
+    return names.length > 0 ? `Not sent to ${names.join(' and ')}` : null;
   }
 
   // ---- list management ----
@@ -390,7 +510,10 @@ export class Lists implements OnInit {
     this.snack
       .open('Deleted', 'Undo', { duration: UNDO_MS })
       .onAction()
-      .subscribe(() => this.addItem(gone.name, gone.category));
+      // Undo brings the whole item back as its own row, so a matching row added since cannot swallow it.
+      .subscribe(() =>
+        this.addItem({ name: gone.name, category: gone.category, ...amountFields(gone), onDuplicate: 'separate' }, false),
+      );
     this.run(() => this.api.deleteItem(current.id, item.id)).subscribe({
       next: (res) => this.bumpVersion(res),
       error: () => {
@@ -450,18 +573,78 @@ export class Lists implements OnInit {
       input.value = '';
       input.focus();
     }
-    this.addItem(name, category);
+    this.addItem({ name, ...(category ? { category } : {}) });
   }
 
-  private addItem(name: string, category?: string): void {
+  /** Opens the item form to add an item with an amount and tags; what was typed in quick add starts as its name. */
+  protected addWithDetails(): void {
+    this.dialog
+      .open<ItemFormDialog, ItemFormData, ItemFormResult>(ItemFormDialog, { data: { name: this.draft().trim() }, restoreFocus: true })
+      .afterClosed()
+      .subscribe((res) => {
+        if (!res) return;
+        this.draft.set('');
+        const input = this.quick()?.nativeElement;
+        if (input) input.value = '';
+        this.addItem({
+          name: res.name,
+          category: res.category,
+          ...(res.quantity !== null ? { quantity: res.quantity } : {}),
+          ...(res.unit !== null ? { unit: res.unit } : {}),
+          ...(res.tags.length > 0 ? { tags: res.tags } : {}),
+        });
+      });
+  }
+
+  /**
+   * Adds an item. An unchecked item with the same name is a match: the person is asked what to do first (unless
+   * `ask` is false, as for Undo, which always adds a separate row). The choice goes to the server as `onDuplicate`.
+   */
+  private addItem(spec: NewListItem, ask = true): void {
     const current = this.list();
     if (!current) return;
-    const trimmed = name.trim();
-    const dup = current.items.some((i) => !i.checked && i.name.toLowerCase() === trimmed.toLowerCase());
+    const item: NewListItem = { ...spec, name: spec.name.trim() };
+    const dup = ask ? findDuplicate(current.items, item.name) : undefined;
+    if (!dup) {
+      this.sendAdd(item);
+      return;
+    }
+    this.askDuplicates([
+      {
+        key: 0,
+        name: item.name,
+        existing: itemDisplayText(dup),
+        incoming: itemDisplayText(item),
+        canAddTogether: canAddTogether(dup, item),
+      },
+    ]).subscribe((answer) => {
+      const choice = answer?.[0];
+      if (!choice) return; // Cancel changes nothing
+      this.sendAdd({ ...item, onDuplicate: choice }, choice === 'add-together' ? dup : undefined);
+    });
+  }
+
+  private askDuplicates(matches: DuplicateMatch[]): Observable<DuplicateAnswer | undefined> {
+    return this.dialog
+      .open<DuplicateAskDialog, { matches: DuplicateMatch[] }, DuplicateAnswer>(DuplicateAskDialog, { data: { matches } })
+      .afterClosed();
+  }
+
+  /** `together` is the existing row an Add together lands on; its quantity is raised at once and put back on failure. */
+  private sendAdd(item: NewListItem, together?: ListItem): void {
+    const current = this.list();
+    if (!current) return;
     const tempId = `tmp-${++this.tmp}`;
-    // The server merges an unchecked duplicate, so only show a new row when it is genuinely new.
-    if (!dup) this.setItems([...current.items, { id: tempId, name: trimmed, category: category ?? 'Other', checked: false }]);
-    this.run(() => this.api.addItems(current.id, [{ name: trimmed, ...(category ? { category } : {}) }])).subscribe({
+    if (together) {
+      const sum = addTogether(together, item);
+      if (sum.ok) this.patchLocal(together.id, { quantity: sum.value });
+    } else {
+      this.setItems([
+        ...current.items,
+        { id: tempId, name: item.name, category: item.category ?? 'Other', checked: false, ...amountFields(item) },
+      ]);
+    }
+    this.run(() => this.api.addItems(current.id, [item])).subscribe({
       next: (res) => {
         if (this.inflight === 0) {
           this.list.set(res);
@@ -469,13 +652,49 @@ export class Lists implements OnInit {
         }
         // Other edits are still in flight: swap only the temp row for the server's.
         const have = new Set((this.list()?.items ?? []).map((i) => i.id));
-        const real = res.items.find((i) => !have.has(i.id) && i.name.toLowerCase() === trimmed.toLowerCase());
+        const real = res.items.find((i) => !have.has(i.id) && i.name.toLowerCase() === item.name.toLowerCase());
         const items = (this.list()?.items ?? []).flatMap((i) => (i.id !== tempId ? [i] : real ? [real] : []));
         this.list.update((l) => (l ? { ...l, items, version: res.version } : l));
       },
       error: () => {
-        this.setItems((this.list()?.items ?? []).filter((i) => i.id !== tempId));
-        this.fail(`Couldn't add ${trimmed}`);
+        if (together) this.replaceLocal(together.id, () => together);
+        else this.setItems((this.list()?.items ?? []).filter((i) => i.id !== tempId));
+        this.fail(`Couldn't add ${item.name}`);
+      },
+    });
+  }
+
+  // ---- item form ----
+
+  /** Opens the item form for a row; only the fields that changed are sent. */
+  protected edit(item: ListItem): void {
+    this.dialog
+      .open<ItemFormDialog, ItemFormData, ItemFormResult>(ItemFormDialog, { data: { item }, restoreFocus: true })
+      .afterClosed()
+      .subscribe((res) => {
+        if (res) this.applyEdit(item, res);
+      });
+  }
+
+  private applyEdit(item: ListItem, res: ItemFormResult): void {
+    const listId = this.list()?.id;
+    if (!listId) return;
+    const patch: ItemPatch = {};
+    if (res.name !== item.name) patch.name = res.name;
+    if (res.category !== item.category) patch.category = res.category;
+    if (res.quantity !== (item.quantity ?? null)) patch.quantity = res.quantity;
+    if (res.unit !== (item.unit ?? null)) patch.unit = res.unit;
+    if (!sameTags(item.tags, res.tags)) patch.tags = res.tags.length > 0 ? res.tags : null;
+    if (Object.keys(patch).length === 0) return;
+    this.replaceLocal(item.id, (i) => applyPatch(i, patch));
+    this.run(() => this.api.patchItem(listId, item.id, patch)).subscribe({
+      next: (saved) => {
+        this.bumpVersion(saved);
+        if (patch.name !== undefined) this.loadNotSent(listId); // a rename can drop a mark
+      },
+      error: () => {
+        this.replaceLocal(item.id, () => item);
+        this.fail("Couldn't save that item");
       },
     });
   }
@@ -509,6 +728,10 @@ export class Lists implements OnInit {
 
   private setItems(items: ListItem[]): void {
     this.list.update((l) => (l ? { ...l, items } : l));
+  }
+
+  private replaceLocal(id: string, update: (i: ListItem) => ListItem): void {
+    this.list.update((l) => (l ? { ...l, items: l.items.map((i) => (i.id === id ? update(i) : i)) } : l));
   }
 
   private patchLocal(id: string, patch: Partial<ListItem>): void {

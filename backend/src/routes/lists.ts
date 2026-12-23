@@ -5,14 +5,39 @@
  *   GET    /lists/{id}                     ShoppingList
  *   PUT    /lists/{id}                     {name, items, version} full replace, 409 on stale version
  *   DELETE /lists/{id}                     204 (hard delete)
- *   POST   /lists/{id}/items               {name, category?} or {items:[...]} -> 201 ShoppingList
- *   PATCH  /lists/{id}/items/{itemId}      {checked?, name?, category?} -> 200 ShoppingList
+ *   POST   /lists/{id}/items               {name, category?, quantity?, unit?, tags?, onDuplicate?} or {items:[...]} -> 201 ShoppingList
+ *   PATCH  /lists/{id}/items/{itemId}      {checked?, name?, category?, quantity?, unit?, tags?} -> 200 ShoppingList
  *   DELETE /lists/{id}/items/{itemId}      200 ShoppingList
  *   GET    /items/suggest?q=               up to 8 {name, category} from item memory, by uses desc
  * Stored as pk=OWNER#{ownerId}, sk=LIST#{id} (the ShoppingList) and sk=MEM#{lowercased name} ({category, uses}).
+ *
+ * Items may carry the optional fields quantity, unit and tags (rules in @nabbit/recipe-core item-rules).
+ * On PATCH and PUT an absent field keeps the stored value, null clears it (clearing the quantity clears the
+ * unit; an empty tag list clears the tags), a value is validated and set. Every write refuses fields outside
+ * its allowlist (including `owner`). On add, `onDuplicate` ('add-together' | 'separate') says what to do when an
+ * unchecked item has the same name; with none the match is skipped, as before. Deleting a list first deletes
+ * its send records (see history.ts), then the list.
  */
-import { newId, type ListItem, type ShoppingList } from '@nabbit/recipe-core';
-import { ConditionFailedError, LIST_SK_PREFIX, MEM_SK_PREFIX, getDb, listSk, memSk, ownerPk, type Item } from '../db.js';
+import {
+  addTogether,
+  findDuplicate,
+  newId,
+  resolveItemFields,
+  type ItemFields,
+  type ListItem,
+  type ShoppingList,
+} from '@nabbit/recipe-core';
+import {
+  ConditionFailedError,
+  LIST_SK_PREFIX,
+  MEM_SK_PREFIX,
+  getDb,
+  listSk,
+  memSk,
+  ownerPk,
+  sendListPrefix,
+  type Item,
+} from '../db.js';
 import { HttpError, assertMaxBytes, route, type RequestCtx } from '../router.js';
 
 const MAX_LISTS = 50;
@@ -106,38 +131,86 @@ async function get({ ownerId, params }: RequestCtx) {
   return { status: 200, body: await load(ownerId, params.id!) };
 }
 
-function parseFullItem(v: unknown, i: number): ListItem {
+/** Refuse any field outside `allowed` (NFR3.1), `owner` included. */
+function allow(o: Obj, allowed: readonly string[], where: string): void {
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) bad(`${where}: unknown field ${k}`);
+}
+
+const fieldsOf = (i: ListItem): ItemFields => ({
+  ...(i.quantity !== undefined ? { quantity: i.quantity } : {}),
+  ...(i.unit !== undefined ? { unit: i.unit } : {}),
+  ...(i.tags !== undefined ? { tags: i.tags } : {}),
+});
+
+/** Keep-or-clear merge of the three optional fields (BR3.1, BR3.3); refuses with 400 when a rule fails. */
+function mergeFields(stored: ItemFields, v: Obj, where: string): ItemFields {
+  const r = resolveItemFields(stored, { quantity: v.quantity, unit: v.unit, tags: v.tags });
+  if (!r.ok) return bad(`${where}: ${r.error}`);
+  return r.value;
+}
+
+const FULL_ITEM_KEYS = ['id', 'name', 'category', 'checked', 'quantity', 'unit', 'tags'] as const;
+
+function parseFullItem(v: unknown, i: number, stored?: ListItem): ListItem {
   if (!isObj(v)) return bad(`items[${i}] must be an object`);
+  allow(v, FULL_ITEM_KEYS, `items[${i}]`);
   if (v.checked !== undefined && typeof v.checked !== 'boolean') bad(`items[${i}].checked must be a boolean`);
   return {
     id: typeof v.id === 'string' && v.id !== '' && v.id.length <= 100 ? v.id : newId(),
     name: name(v.name, `items[${i}].name`),
     category: category(v.category, `items[${i}].category`) ?? DEFAULT_CATEGORY,
     checked: v.checked === true,
+    ...mergeFields(stored ? fieldsOf(stored) : {}, v, `items[${i}]`),
   };
 }
 
 async function replace({ ownerId, params, body }: RequestCtx) {
   const existing = await load(ownerId, params.id!);
   if (!isObj(body)) return bad('body must be a JSON object');
+  allow(body, ['name', 'items', 'version'], 'body');
   const listName = name(body.name, 'name');
   if (!Array.isArray(body.items) || body.items.length > MAX_ITEMS) bad(`items must be an array of at most ${MAX_ITEMS}`);
   const version = body.version;
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return bad('version is required');
   if (existing.version !== version) throw new HttpError(409, 'version_conflict');
-  const items = (body.items as unknown[]).map(parseFullItem);
+  const storedById = new Map(existing.items.map((i) => [i.id, i]));
+  const items = (body.items as unknown[]).map((v, i) =>
+    parseFullItem(v, i, isObj(v) && typeof v.id === 'string' ? storedById.get(v.id) : undefined),
+  );
   return { status: 200, body: await commit(ownerId, existing, items, listName) };
 }
 
 async function remove({ ownerId, params }: RequestCtx) {
   await load(ownerId, params.id!);
+  // Send records go first and the list last, so a fault part way leaves the list in place and the delete can be repeated.
+  const sends = await getDb().queryItems(ownerPk(ownerId), sendListPrefix(params.id!));
+  for (const s of sends) await getDb().deleteItem(s.pk, s.sk);
   await getDb().deleteItem(ownerPk(ownerId), listSk(params.id!));
   return { status: 204 };
 }
 
+type OnDuplicate = 'add-together' | 'separate';
 interface NewItem {
   name: string;
   category?: string;
+  fields: ItemFields;
+  onDuplicate?: OnDuplicate;
+}
+
+const ADD_ITEM_KEYS = ['name', 'category', 'quantity', 'unit', 'tags', 'onDuplicate'] as const;
+
+function parseNewItem(v: Obj, where: string): NewItem {
+  allow(v, ADD_ITEM_KEYS, where);
+  const cat = category(v.category, `${where}category`);
+  if (v.onDuplicate !== undefined && v.onDuplicate !== 'add-together' && v.onDuplicate !== 'separate') {
+    return bad(`${where}onDuplicate must be add-together or separate`);
+  }
+  return {
+    name: name(v.name, `${where}name`),
+    ...(cat !== undefined ? { category: cat } : {}),
+    fields: mergeFields({}, v, where.replace(/\.$/, '') || 'item'),
+    ...(v.onDuplicate !== undefined ? { onDuplicate: v.onDuplicate } : {}),
+  };
 }
 
 async function addItems({ ownerId, params, body }: RequestCtx) {
@@ -145,17 +218,13 @@ async function addItems({ ownerId, params, body }: RequestCtx) {
   if (!isObj(body)) return bad('body must be a JSON object');
   let incoming: NewItem[];
   if (body.items !== undefined) {
+    allow(body, ['items'], 'body');
     if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > MAX_ITEMS) {
       return bad(`items must be an array of 1-${MAX_ITEMS}`);
     }
-    incoming = (body.items as unknown[]).map((v, i) => {
-      if (!isObj(v)) return bad(`items[${i}] must be an object`);
-      const cat = category(v.category, `items[${i}].category`);
-      return { name: name(v.name, `items[${i}].name`), ...(cat !== undefined ? { category: cat } : {}) };
-    });
+    incoming = (body.items as unknown[]).map((v, i) => (isObj(v) ? parseNewItem(v, `items[${i}].`) : bad(`items[${i}] must be an object`)));
   } else {
-    const cat = category(body.category, 'category');
-    incoming = [{ name: name(body.name, 'name'), ...(cat !== undefined ? { category: cat } : {}) }];
+    incoming = [parseNewItem(body, '')];
   }
 
   const memories = new Map<string, { category: string; uses: number }>();
@@ -165,9 +234,18 @@ async function addItems({ ownerId, params, body }: RequestCtx) {
     const prev = memories.get(lower);
     const cat = inc.category ?? prev?.category ?? (await loadMemoryCategory(ownerId, lower)) ?? DEFAULT_CATEGORY;
     memories.set(lower, { category: cat, uses: (prev?.uses ?? 0) + 1 });
-    if (items.some((i) => !i.checked && i.name.toLowerCase() === lower)) continue; // merge onto existing unchecked item
+    const dup = findDuplicate(items, inc.name);
+    if (dup) {
+      if (inc.onDuplicate === undefined) continue; // older apps send no choice: a name match adds nothing
+      if (inc.onDuplicate === 'add-together') {
+        const sum = addTogether(dup, inc.fields);
+        if (!sum.ok) return bad(`${inc.name}: ${sum.error}`);
+        dup.quantity = sum.value;
+        continue;
+      }
+    }
     if (items.length >= MAX_ITEMS) return bad(`at most ${MAX_ITEMS} items per list`);
-    items.push({ id: newId(), name: inc.name, category: cat, checked: false });
+    items.push({ id: newId(), name: inc.name, category: cat, checked: false, ...inc.fields });
   }
   const saved = await commit(ownerId, list, items);
   const now = new Date().toISOString();
@@ -180,15 +258,21 @@ async function patchItem({ ownerId, params, body }: RequestCtx) {
   const idx = list.items.findIndex((i) => i.id === params.itemId);
   if (idx < 0) return notFound();
   if (!isObj(body)) return bad('body must be a JSON object');
+  allow(body, ['checked', 'name', 'category', 'quantity', 'unit', 'tags'], 'body');
   if (body.checked !== undefined && typeof body.checked !== 'boolean') return bad('checked must be a boolean');
   const newName = body.name === undefined ? undefined : name(body.name, 'name');
   const newCat = body.category === undefined ? undefined : category(body.category, 'category');
   const cur = list.items[idx]!;
+  const { quantity: _q, unit: _u, tags: _t, ...base } = cur;
+  void _q;
+  void _u;
+  void _t;
   const updated: ListItem = {
-    ...cur,
+    ...base,
     ...(body.checked !== undefined ? { checked: body.checked } : {}),
     ...(newName !== undefined ? { name: newName } : {}),
     ...(newCat !== undefined ? { category: newCat } : {}),
+    ...mergeFields(fieldsOf(cur), body, 'body'),
   };
   const items = list.items.map((i, n) => (n === idx ? updated : i));
   const saved = await commit(ownerId, list, items);

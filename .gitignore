@@ -2,7 +2,7 @@
 dist/
 /out-tsc/
 /tmp/
-/coverage/
+coverage/
 /e2e/test-output/
 /.angular/
 .angular/
@@ -46,6 +46,8 @@ cdk.out/
 /config.json
 /infrastructure/cdk.context.json
 /frontend/src/environments/environment.production.ts
+/frontend/src/environments/environment.app.ts
+/frontend/dist-app/
 
 # test
 *.frrun

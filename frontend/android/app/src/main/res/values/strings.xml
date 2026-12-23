@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Nabbit</string>
+    <string name="title_activity_main">Nabbit</string>
+    <string name="package_name">com.bluefin605.nabbit</string>
+    <string name="custom_url_scheme">com.bluefin605.nabbit</string>
+</resources>

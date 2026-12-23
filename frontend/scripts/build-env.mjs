@@ -55,3 +55,25 @@ const body = `import type { Environment } from './environment.types';\n\nexport 
 
 writeFileSync(outPath, `${banner}\n\n${body}`, 'utf8');
 console.log(`build-env: wrote ${outPath}`);
+
+// Android app environment: the same production values plus the app's own sign-in return link and the
+// `nativeApp` block. The site origin is the origin of the web build's redirect URI, so no new variable is needed.
+const scheme = (process.env.NG_APP_NATIVE_SCHEME || 'com.bluefin605.nabbit').trim();
+if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) {
+  console.error(`build-env: NG_APP_NATIVE_SCHEME is not a valid link scheme: ${scheme}`);
+  process.exit(1);
+}
+const appEnv = {
+  ...env,
+  cognito: { ...env.cognito, redirectUri: `${scheme}://callback` },
+  nativeApp: {
+    scheme,
+    siteOrigin: new URL(env.cognito.redirectUri).origin,
+    updateFolder: '/android/bundles/',
+    logoutUri: `${scheme}://signout`,
+  },
+};
+const appOutPath = resolve(__dirname, '../src/environments/environment.app.ts');
+const appBody = `import type { Environment } from './environment.types';\n\nexport const environment: Environment = ${JSON.stringify(appEnv, null, 2)};\n`;
+writeFileSync(appOutPath, `${banner}\n\n${appBody}`, 'utf8');
+console.log(`build-env: wrote ${appOutPath}`);

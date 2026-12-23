@@ -38,7 +38,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { CONFLICT_MESSAGE, isVersionConflict } from './recipe-editor';
 import { imageUrl } from '../../core/api/image-url';
 import { RecipeDeleter } from './recipe-deleter';
-import { AddToListDialog, listItemName, type AddToListData, type AddToListResult } from './add-to-list-dialog';
+import { AddToListDialog, listItemFor, type AddToListData, type AddToListResult } from './add-to-list-dialog';
 import { ListTarget } from '../lists/list-target';
 import { RestoreSizeDialog, type RestoreSizeData } from './restore-size-dialog';
 import { RecipeView } from './recipe-view';
@@ -730,7 +730,7 @@ export class RecipeDetail implements OnInit {
   protected addOne(ingredientId: string): void {
     const ing = this.scaledIngredients().find((i) => i.id === ingredientId);
     if (!ing || this.adding.has(ingredientId)) return;
-    const name = listItemName(ing, this.mode());
+    const item = listItemFor(ing, this.mode());
     this.adding.add(ingredientId);
     this.listTarget
       .resolve()
@@ -738,7 +738,7 @@ export class RecipeDetail implements OnInit {
         switchMap((list) =>
           this.api.getList(list.id).pipe(
             switchMap((before) =>
-              this.api.addItems(list.id, [{ name }]).pipe(
+              this.api.addItems(list.id, [item]).pipe(
                 map((res) => {
                   const known = new Set(before.items.map((it) => it.id));
                   return { list, created: res.items.find((it) => !known.has(it.id)) };

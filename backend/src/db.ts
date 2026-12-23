@@ -9,6 +9,8 @@
  *   import rate   pk=OWNER#{ownerId}  sk=RATE#import#{epoch hour}  (count, ttl)
  *   LLM per owner pk=OWNER#{ownerId}  sk=RATE#llm#{yyyy-mm-dd}    (count, ttl)
  *   LLM app-wide  pk=GLOBAL           sk=RATE#llm#{yyyy-mm-dd}    (count, ttl)
+ *   remembered choice pk=OWNER#{ownerId} sk=CHOICE#{supermarket}#{item key}   (one per item and supermarket)
+ *   send record   pk=OWNER#{ownerId}  sk=SEND#{listId}#{supermarket}#{sentAt UTC ISO, fixed width}#{sendId}  (ttl = sentAt + 90 days)
  *   owner alias   pk=ALIAS#{sub}      sk=ALIAS            (legacySub) - maps a shared-identity JWT sub to the owner id its data lives under; see owner.ts
  * Helpers `ownerPk` / `recipeSk` build keys so every item is scoped to its owner by construction.
  */
@@ -68,6 +70,20 @@ export const LIST_SK_PREFIX = 'LIST#';
 /** Item memory is keyed by the lowercased item name. */
 export const memSk = (lowerName: string): string => `MEM#${lowerName}`;
 export const MEM_SK_PREFIX = 'MEM#';
+/** Remembered product choice: one per owner, supermarket and item key (the name trimmed, spaces collapsed, lower-cased). */
+export const choiceSk = (supermarket: string, itemKey: string): string => `${CHOICE_SK_PREFIX}${supermarket}#${itemKey}`;
+export const CHOICE_SK_PREFIX = 'CHOICE#';
+/**
+ * Send record. `sentAt` is a UTC ISO string (always 24 characters), so a prefix read returns a
+ * list's sends for a supermarket oldest first and the last one is the latest.
+ */
+export const sendSk = (listId: string, supermarket: string, sentAt: string, sendId: string): string =>
+  `${SEND_SK_PREFIX}${listId}#${supermarket}#${sentAt}#${sendId}`;
+export const SEND_SK_PREFIX = 'SEND#';
+/** Every send record of one list (the trailing `#` keeps list `ab` apart from list `abc`). */
+export const sendListPrefix = (listId: string): string => `${SEND_SK_PREFIX}${listId}#`;
+/** Every send record of one list for one supermarket. */
+export const sendPrefix = (listId: string, supermarket: string): string => `${SEND_SK_PREFIX}${listId}#${supermarket}#`;
 /** Per-owner rate-limit counter for `kind` in the given epoch hour. */
 export const rateSk = (kind: string, hour: number): string => `RATE#${kind}#${hour}`;
 /** Per-owner daily LLM counter for a UTC date (yyyy-mm-dd). */

@@ -459,12 +459,12 @@ describe('RecipeDetail', () => {
       expect(addBtn(1).getAttribute('aria-label')).toBe('Add salt to shopping list');
     });
 
-    it('posts exactly one item with the metric text, remembers the list, shows a check and snackbar', async () => {
+    it('posts exactly one item named for the ingredient with its metric quantity and unit, remembers the list, shows a check and snackbar', async () => {
       await setup();
       stubSnack();
       await click('.ingredients li:nth-child(1) .add-one');
       expect(addItems).toHaveBeenCalledTimes(1);
-      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour (480 ml)' }]);
+      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 480, unit: 'ml' }]);
       expect(remember).toHaveBeenCalledWith('L1');
       expect(snackOpen).toHaveBeenCalledWith('Added to Shopping', 'Undo', { duration: 5000 });
       expect(addBtn(0).textContent).toContain('✓');
@@ -476,7 +476,7 @@ describe('RecipeDetail', () => {
       stubSnack();
       await click('mat-button-toggle[value="original"] button');
       await click('.ingredients li:nth-child(1) .add-one');
-      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour (2 cups)' }]);
+      expect(addItems).toHaveBeenCalledWith('L1', [{ name: 'flour', quantity: 2, unit: 'cup' }]);
     });
 
     it('adds a to-taste ingredient by name only', async () => {

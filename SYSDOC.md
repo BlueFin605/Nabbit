@@ -9,14 +9,16 @@ Tech stack: Angular PWA / Node 24 TypeScript Lambda backend / shared TypeScript 
 | Path | What | Doc |
 |---|---|---|
 | `shared/recipe-core` | Pure recipe types, ingredient parsing, metric conversion, scaling, list types (`@nabbit/recipe-core`) | `shared/recipe-core/SYSDOC.md` |
+| `shared/supermarket-kit` | Supermarket reply checks, named outcomes, product ranking and pack sizes, search links for New World and Pak'nSave (`@nabbit/supermarket-kit`) | `shared/supermarket-kit/SYSDOC.md` |
 | `backend` | API Lambda (router + route modules), import Lambda, local Express dev server, FullyRested API suite | `backend/SYSDOC.md` |
 | `frontend` | Angular PWA | `frontend/SYSDOC.md` |
 | `infrastructure` | CDK app: two stacks, one Lambda per handler | `infrastructure/SYSDOC.md` |
 | `e2e` | Playwright browser suite with its own local stack | `e2e/SYSDOC.md` |
+| `extension` | Do-nothing browser extension skeleton (Chrome and Edge) and the design note for reusing the supermarket package from one; not part of the app (`@nabbit/extension`) | `extension/SYSDOC.md` |
 | `aspire/Nabbit.AppHost` + `start-aspire.ps1` | `npm run dev` orchestration (launcher script sets env and ports): LocalStack, Cognito Local, MailHog, init-db, backend, frontend | `README.md` |
 | `config.example.json` | Deployment config shape (the real one is kept outside this repo) | `README.md` |
 
-npm workspaces: `shared/*`, `backend`, `frontend`, `e2e`. `infrastructure` is .NET, not a workspace.
+npm workspaces: `shared/*`, `backend`, `frontend`, `e2e`, `extension`. `infrastructure` is .NET, not a workspace.
 
 ## Public landing and in-app help
 

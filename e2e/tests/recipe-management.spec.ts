@@ -110,7 +110,7 @@ test.describe('journey 10: one-tap add', () => {
 
     // Undo is exercised after verifying the item landed on the list.
     await page.goto('/lists');
-    const item = page.getByText('butter (200 g)');
+    const item = page.getByText('butter 200 g');
     await expect(item).toBeVisible();
 
     await page.goto(`/recipes/${r.id}`);
@@ -118,7 +118,7 @@ test.describe('journey 10: one-tap add', () => {
     await expect(page.getByText('Added to Shopping')).toBeVisible();
     await page.getByRole('button', { name: 'Undo' }).click();
     await page.goto('/lists');
-    await expect(page.getByText('butter (200 g)')).toBeVisible();
-    await expect(page.getByText('eggs (2)')).toHaveCount(0);
+    await expect(page.getByText('butter 200 g')).toBeVisible();
+    await expect(page.getByText('eggs 2')).toHaveCount(0);
   });
 });

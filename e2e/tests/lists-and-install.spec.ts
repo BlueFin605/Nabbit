@@ -20,9 +20,9 @@ test.describe('journey 4: add to list, check, delete, undo', () => {
     await expect(items).toHaveCount(3);
     await expect(page.locator('.aisle-group')).not.toHaveCount(0);
     await expect(page.locator('button.item .label')).toContainText([
-      'all-purpose flour (480 ml)',
-      'milk (240 ml)',
-      'butter (200 g)',
+      'all-purpose flour 480 ml',
+      'milk 240 ml',
+      'butter 200 g',
     ]);
     await expect(page.getByText('eggs')).toHaveCount(0);
 
@@ -43,7 +43,7 @@ test.describe('journey 4: add to list, check, delete, undo', () => {
     await expect(page.locator('button.item', { hasText: 'milk' })).toHaveCount(0);
     await expect(items).toHaveCount(2);
     await page.getByRole('button', { name: 'Undo' }).click();
-    await expect(page.locator('button.item', { hasText: 'milk (240 ml)' })).toBeVisible();
+    await expect(page.locator('button.item', { hasText: 'milk 240 ml' })).toBeVisible();
     await expect(items).toHaveCount(3);
   });
 });

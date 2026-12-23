@@ -11,7 +11,7 @@ namespace Infrastructure.Tests
 {
     public class NabbitStackTests
     {
-        private static Template Synth(string llmModelId = null, int? llmGlobalDailyLimit = null, string youtubeApiKeyParam = null, string identityUserPoolId = null, string identityDomain = null)
+        private static Template Synth(string llmModelId = null, int? llmGlobalDailyLimit = null, string youtubeApiKeyParam = null, string identityUserPoolId = null, string identityDomain = null, string appScheme = null)
         {
             var codeDir = Path.Combine(Path.GetTempPath(), "nabbit-test-api");
             Directory.CreateDirectory(codeDir);
@@ -22,6 +22,7 @@ namespace Infrastructure.Tests
             File.WriteAllText(Path.Combine(importDir, "index.js"), "exports.handler = async () => ({});");
 
             var config = new NabbitConfig { Domain = "nabbit.example.com", ApiCodePath = codeDir, ImportCodePath = importDir, LlmModelId = llmModelId, LlmGlobalDailyLimit = llmGlobalDailyLimit, YoutubeApiKeyParam = youtubeApiKeyParam };
+            if (appScheme != null) config.AppScheme = appScheme;
             config.ExternalIdentity = NabbitConfig.ResolveExternalIdentity(identityUserPoolId, identityDomain);
             var app = new App();
             var globalCert = Amazon.CDK.AWS.CertificateManager.Certificate.FromCertificateArn(app, "GlobalCert",
@@ -63,13 +64,13 @@ namespace Infrastructure.Tests
         }
 
         [Fact]
-        public void ImageBucket_HasSingleOriginPostCors_AndSpaBucketHasNone()
+        public void ImageBucket_HasSiteAndAppOriginPostCors_AndSpaBucketHasNone()
         {
             var buckets = Resources(Synth(), "AWS::S3::Bucket").Select(b => b.Value.GetProperty("Properties")).ToList();
             var withCors = buckets.Where(p => p.TryGetProperty("CorsConfiguration", out _)).ToList();
             var cors = Assert.Single(withCors).GetProperty("CorsConfiguration").GetProperty("CorsRules");
             var rule = Assert.Single(cors.EnumerateArray());
-            Assert.Equal(new[] { "https://nabbit.example.com" }, rule.GetProperty("AllowedOrigins").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(new[] { "https://nabbit.example.com", "https://localhost" }, rule.GetProperty("AllowedOrigins").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.Equal(new[] { "POST" }, rule.GetProperty("AllowedMethods").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.Equal(new[] { "*" }, rule.GetProperty("AllowedHeaders").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.Equal(3000, rule.GetProperty("MaxAge").GetInt32());
@@ -198,6 +199,18 @@ namespace Infrastructure.Tests
                 : new List<string> { st.GetProperty("Resource").ToString() };
 
         [Fact]
+        public void DefaultStage_CarriesThrottle_RateLimit20_BurstLimit40_AndStaysTheDefaultStage()
+        {
+            var t = Synth();
+            var stage = Assert.Single(Resources(t, "AWS::ApiGatewayV2::Stage")).Value.GetProperty("Properties");
+            Assert.Equal("$default", stage.GetProperty("StageName").GetString());
+            Assert.True(stage.GetProperty("AutoDeploy").GetBoolean());
+            var settings = stage.GetProperty("DefaultRouteSettings");
+            Assert.Equal(20, settings.GetProperty("ThrottlingRateLimit").GetInt32());
+            Assert.Equal(40, settings.GetProperty("ThrottlingBurstLimit").GetInt32());
+        }
+
+        [Fact]
         public void LlmModelId_Set_PlainModel_GrantsInvokeModelOnFoundationModelOnly()
         {
             var t = Synth("anthropic.claude-3-5-haiku-20241022-v1:0");
@@ -302,13 +315,45 @@ namespace Infrastructure.Tests
         }
 
         [Fact]
-        public void Cors_AllowsOnlyAppOriginWithCredentials()
+        public void AppSignIn_ClientGainsTheTwoCustomLinks_AndKeepsTheSitesOwnAddresses()
+        {
+            var props = Assert.Single(Resources(Synth(), "AWS::Cognito::UserPoolClient")).Value.GetProperty("Properties");
+            var callbacks = props.GetProperty("CallbackURLs").EnumerateArray().Select(e => e.GetString()).ToArray();
+            var logouts = props.GetProperty("LogoutURLs").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Equal(new[] { "https://nabbit.example.com/", "https://nabbit.example.com/auth/callback", "https://nabbit.example.com/callback", "com.bluefin605.nabbit://callback" }, callbacks);
+            Assert.Equal(new[] { "https://nabbit.example.com/", "com.bluefin605.nabbit://signout" }, logouts);
+        }
+
+        [Fact]
+        public void AppSignIn_SchemeComesFromConfig_AndNoWildcardIsEverAllowed()
+        {
+            var props = Assert.Single(Resources(Synth(appScheme: "com.example.other"), "AWS::Cognito::UserPoolClient")).Value.GetProperty("Properties");
+            var all = props.GetProperty("CallbackURLs").EnumerateArray().Concat(props.GetProperty("LogoutURLs").EnumerateArray()).Select(e => e.GetString()).ToArray();
+            Assert.Contains("com.example.other://callback", all);
+            Assert.Contains("com.example.other://signout", all);
+            Assert.DoesNotContain("com.bluefin605.nabbit://callback", all);
+            Assert.All(all, u => Assert.DoesNotContain("*", u));
+        }
+
+        [Fact]
+        public void AppSignIn_ConfigLoadsAppSchemeWithDefault()
+        {
+            Assert.Equal("com.bluefin605.nabbit", new NabbitConfig().AppScheme);
+            var path = Path.Combine(Path.GetTempPath(), "nabbit-appscheme-config.json");
+            File.WriteAllText(path, "{ \"nabbit\": { \"domain\": \"nabbit.example.com\", \"appScheme\": \"com.example.other\" } }");
+            Assert.Equal("com.example.other", NabbitConfig.Load(path).AppScheme);
+            File.WriteAllText(path, "{ \"nabbit\": { \"domain\": \"nabbit.example.com\" } }");
+            Assert.Equal("com.bluefin605.nabbit", NabbitConfig.Load(path).AppScheme);
+        }
+
+        [Fact]
+        public void Cors_AllowsOnlySiteAndAppOriginsWithCredentials()
         {
             Synth().HasResourceProperties("AWS::ApiGatewayV2::Api", Match.ObjectLike(new Dictionary<string, object>
             {
                 { "CorsConfiguration", Match.ObjectLike(new Dictionary<string, object>
                     {
-                        { "AllowOrigins", new[] { "https://nabbit.example.com" } },
+                        { "AllowOrigins", new[] { "https://nabbit.example.com", "https://localhost" } },
                         { "AllowCredentials", true },
                     })
                 },
@@ -377,8 +422,8 @@ namespace Infrastructure.Tests
             {
                 { "GenerateSecret", false },
                 { "AllowedOAuthFlows", new[] { "code" } },
-                { "CallbackURLs", new[] { "https://nabbit.example.com/", "https://nabbit.example.com/auth/callback", "https://nabbit.example.com/callback" } },
-                { "LogoutURLs", new[] { "https://nabbit.example.com/" } },
+                { "CallbackURLs", new[] { "https://nabbit.example.com/", "https://nabbit.example.com/auth/callback", "https://nabbit.example.com/callback", "com.bluefin605.nabbit://callback" } },
+                { "LogoutURLs", new[] { "https://nabbit.example.com/", "com.bluefin605.nabbit://signout" } },
             }));
             t.HasResourceProperties("AWS::Cognito::UserPoolDomain", Match.ObjectLike(new Dictionary<string, object> { { "Domain", "nabbit-auth-production" } }));
         }
@@ -420,7 +465,7 @@ namespace Infrastructure.Tests
             {
                 { "UserPoolId", "ap-southeast-2_TEST" },
                 { "SupportedIdentityProviders", new[] { "COGNITO", "Google" } },
-                { "CallbackURLs", new[] { "https://nabbit.example.com/", "https://nabbit.example.com/auth/callback", "https://nabbit.example.com/callback" } },
+                { "CallbackURLs", new[] { "https://nabbit.example.com/", "https://nabbit.example.com/auth/callback", "https://nabbit.example.com/callback", "com.bluefin605.nabbit://callback" } },
             }));
             t.HasOutput("AuthDomain", Match.ObjectLike(new Dictionary<string, object> { { "Value", "auth.example.com" } }));
             t.HasResourceProperties("AWS::ApiGatewayV2::Authorizer", Match.ObjectLike(new Dictionary<string, object>

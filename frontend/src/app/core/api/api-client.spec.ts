@@ -109,4 +109,39 @@ describe('ApiClient', () => {
     const s = ctrl.expectOne((req) => req.url === `${B}/items/suggest`);
     expect(s.request.params.get('q')).toBe('mi');
   });
+
+  it('sends amounts, tags and the duplicate choice on add and patch', () => {
+    const item = { name: 'flour', quantity: 2, unit: 'kg' as const, tags: ['a'], onDuplicate: 'add-together' as const };
+    api.addItems('l1', [item]).subscribe();
+    expect(ctrl.expectOne({ method: 'POST', url: `${B}/lists/l1/items` }).request.body).toEqual({ items: [item] });
+
+    api.patchItem('l1', 'i1', { quantity: null, tags: null }).subscribe();
+    expect(ctrl.expectOne({ method: 'PATCH', url: `${B}/lists/l1/items/i1` }).request.body).toEqual({ quantity: null, tags: null });
+  });
+
+  it('calls the history routes', () => {
+    api.getSuggestion('new-world', 'whole milk').subscribe();
+    const s = ctrl.expectOne((req) => req.url === `${B}/history/choices/suggestion`);
+    expect(s.request.params.get('supermarket')).toBe('new-world');
+    expect(s.request.params.get('item')).toBe('whole milk');
+
+    const choice = { item: 'milk', supermarket: 'paknsave' as const, productName: 'Milk 2L', productId: 'p1' };
+    api.saveChoice(choice).subscribe();
+    expect(ctrl.expectOne({ method: 'PUT', url: `${B}/history/choices` }).request.body).toEqual(choice);
+
+    api.clearChoices('paknsave').subscribe();
+    const c = ctrl.expectOne((req) => req.url === `${B}/history/choices` && req.method === 'DELETE');
+    expect(c.request.params.get('supermarket')).toBe('paknsave');
+
+    const send = { supermarket: 'new-world' as const, itemsSent: ['a'], itemsLeftOff: [{ itemId: 'b', name: 'Jam' }] };
+    api.recordSend('l 1', send).subscribe();
+    expect(ctrl.expectOne({ method: 'POST', url: `${B}/lists/l%201/sends` }).request.body).toEqual(send);
+
+    api.latestSend('l1', 'new-world').subscribe();
+    const l = ctrl.expectOne((req) => req.url === `${B}/lists/l1/sends/latest`);
+    expect(l.request.params.get('supermarket')).toBe('new-world');
+
+    api.notSent('l1').subscribe();
+    ctrl.expectOne({ method: 'GET', url: `${B}/lists/l1/sends/not-sent` });
+  });
 });
