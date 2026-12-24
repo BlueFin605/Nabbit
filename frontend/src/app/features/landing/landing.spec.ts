@@ -1,8 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { Landing } from './landing';
 
 describe('Landing', () => {
+  afterEach(() => delete environment.nativeApp);
+
   function render() {
     TestBed.configureTestingModule({ providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(Landing);
@@ -13,6 +16,21 @@ describe('Landing', () => {
   it('has a sign-in button pointing at /signin', () => {
     const btn = render().querySelector<HTMLAnchorElement>('.signin-btn');
     expect(btn?.getAttribute('href')).toBe('/signin');
+  });
+
+  it('links to the Android download page on the web', () => {
+    const link = render().querySelector('[data-testid="android-link"]');
+    expect(link?.getAttribute('href')).toBe('/android');
+  });
+
+  it('does not offer the Android app inside the app', () => {
+    environment.nativeApp = {
+      scheme: 'com.bluefin605.nabbit',
+      siteOrigin: 'https://nabbit.example.com',
+      updateFolder: '/android/bundles/',
+      logoutUri: 'com.bluefin605.nabbit://signout',
+    };
+    expect(render().querySelector('[data-testid="android-link"]')).toBeNull();
   });
 
   it('renders the six FAQ panels', () => {

@@ -20,7 +20,7 @@ cd frontend && npx cap sync android
 
 The app build uses the same variables, plus an optional `NG_APP_NATIVE_SCHEME` (default `com.bluefin605.nabbit`). The Android Gradle project is in `android/`; see `SYSDOC.md` for what it sets and how the app's web updates work.
 
-The web app also has a public page at `/android` where people download the Android app. It checks that the install file is really there before the download starts, and says "The download didn't finish" with a Try again button if it is not.
+The web app also has a public page at `/android` where people download the Android app. It checks that the install file is really there before the download starts, and says "The download didn't finish" with a Try again button if it is not. In a browser the signed-out front page and the signed-in account menu link to it as **Get the Android app**; inside the app those links are hidden.
 
 ## Supermarket sign-in (Android app only)
 

@@ -127,6 +127,9 @@ let nextAvatarMenuId = 0;
               <span aria-hidden="true">&rsaquo;</span>
             </button>
             <a role="menuitem" class="menu-item help-link" routerLink="/help">Help</a>
+            @if (showAndroidLink) {
+              <a role="menuitem" class="menu-item android-link" routerLink="/android" data-testid="android-link">Get the Android app</a>
+            }
             @if (showSupermarkets) {
               <a role="menuitem" class="menu-item supermarkets-link" routerLink="/supermarkets" data-testid="supermarkets-link">Supermarkets</a>
             }
@@ -166,6 +169,8 @@ let nextAvatarMenuId = 0;
 })
 export class AvatarMenu {
   protected readonly auth = inject(Auth);
+  /** The download page is linked from the web only: inside the app it is already installed. */
+  protected readonly showAndroidLink = !environment.nativeApp;
   /** "About the app" is offered only inside the Android app. */
   protected readonly showAbout = !!environment.nativeApp;
   /** "Supermarkets" (sign-in to New World and Pak'nSave) is offered only inside the Android app (D11). */

@@ -2,6 +2,10 @@
 
 Nabbit is a progressive web app (PWA). Installing it gives you an icon on your home screen or desktop, a full-screen window with no browser bars, and on Android a way to send links to Nabbit straight from other apps.
 
+## Android app
+
+There is also a Nabbit app for Android. On your phone, choose **Get the Android app** on the front page or in the account menu, then follow the steps there.
+
 ## Android (Chrome)
 
 1. Open Nabbit in Chrome and sign in.

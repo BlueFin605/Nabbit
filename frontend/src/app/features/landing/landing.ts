@@ -2,6 +2,7 @@ import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatExpansionModule } from '@angular/material/expansion';
+import { environment } from '../../../environments/environment';
 
 interface Feature {
   /** SVG path data (24x24, stroked) for features; the step number for steps. */
@@ -24,6 +25,9 @@ interface Faq {
   styleUrl: './landing.scss',
 })
 export class Landing {
+  /** Not offered inside the Android app itself. */
+  protected readonly showAndroidLink = !environment.nativeApp;
+
   protected readonly features: Feature[] = [
     {
       icon: 'M12 3v12M7 10l5 5 5-5M4 20h16',
