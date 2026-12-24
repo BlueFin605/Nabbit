@@ -4,6 +4,9 @@
       <h1>Nabbit</h1>
       <p class="pitch">Collect recipes from anywhere, scale them to fit, and shop for them in one tap.</p>
       <a mat-flat-button routerLink="/signin" class="signin-btn">Sign in / Get started</a>
+      @if (showAndroidLink) {
+        <a mat-button routerLink="/android" class="android-link" data-testid="android-link">Get the Android app</a>
+      }
     </div>
     <figure class="shot">
       <img src="assets/screens/hero.png" width="780" height="1587" alt="A Nabbit recipe, Sunday Lasagne, scaled to six servings on a phone" fetchpriority="high" />

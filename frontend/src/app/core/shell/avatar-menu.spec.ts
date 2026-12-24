@@ -151,7 +151,7 @@ describe('AvatarMenu', () => {
     expect(popover()!.textContent).toContain('Local Dev User');
     expect(popover()!.textContent).toContain('dev@example.com');
     expect(menu()!.textContent).not.toContain('dev@example.com');
-    expect(menu()!.querySelectorAll('[role="menuitem"]').length).toBe(3);
+    expect(menu()!.querySelectorAll('[role="menuitem"]').length).toBe(4);
     expect(menu()!.querySelector('a[role="menuitem"]')!.getAttribute('href')).toBe('/help');
     expect(menu()!.getAttribute('aria-labelledby')).toBe(btn().id);
     expect(btn().getAttribute('aria-controls')).toBe(menu()!.id);
@@ -186,6 +186,8 @@ describe('AvatarMenu', () => {
     };
     expect(document.activeElement).toBe(item());
     expect(key('ArrowUp').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(el().querySelector('[data-testid="android-link"]'));
+    key('ArrowUp');
     expect(document.activeElement).toBe(help);
     key('ArrowUp');
     expect(document.activeElement).toBe(unitsRow());
@@ -285,13 +287,14 @@ describe('AvatarMenu', () => {
   });
 
   describe('Units submenu', () => {
-    it('orders the top-level rows Units, Help, Sign out', async () => {
+    it('orders the top-level rows Units, Help, Get the Android app, Sign out', async () => {
       await open();
       const rows = Array.from(menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-      expect(rows.length).toBe(3);
+      expect(rows.length).toBe(4);
       expect(rows[0]).toBe(unitsRow());
       expect(rows[1].textContent).toContain('Help');
-      expect(rows[2]).toBe(item());
+      expect(rows[2].textContent).toContain('Get the Android app');
+      expect(rows[3]).toBe(item());
     });
 
     it('gives the Units row its roles, text and accessible name', async () => {
@@ -488,6 +491,22 @@ describe('AvatarMenu "About the app" entry (NFR6.2, NFR7.1)', () => {
   afterEach(() => {
     delete environment.nativeApp;
     document.body.innerHTML = '';
+  });
+
+  it('links to the Android download page on the web only', async () => {
+    const el = await openMenu();
+    expect(el.querySelector('[data-testid="android-link"]')?.getAttribute('href')).toBe('/android');
+  });
+
+  it('does not offer the Android app inside the app', async () => {
+    environment.nativeApp = {
+      scheme: 'com.bluefin605.nabbit',
+      siteOrigin: 'https://nabbit.example.com',
+      updateFolder: '/android/bundles/',
+      logoutUri: 'com.bluefin605.nabbit://signout',
+    };
+    const el = await openMenu();
+    expect(el.querySelector('[data-testid="android-link"]')).toBeNull();
   });
 
   it('is absent in the web build', async () => {

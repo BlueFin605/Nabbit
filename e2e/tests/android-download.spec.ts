@@ -25,3 +25,10 @@ test.describe('Android download page', () => {
     await expect(page.getByTestId('android-retry')).toBeVisible();
   });
 });
+
+test('a signed-in person reaches the download page from the account menu', async ({ page }) => {
+  await page.goto('/recipes');
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Get the Android app' }).click();
+  await expect(page).toHaveURL(/\/android$/);
+});
